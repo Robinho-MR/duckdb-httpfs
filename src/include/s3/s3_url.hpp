@@ -1,5 +1,7 @@
 #pragma once
 
+#include "compat/compat.hpp"
+
 #include "s3/s3_auth.hpp"
 #include "http/http_object_version.hpp"
 

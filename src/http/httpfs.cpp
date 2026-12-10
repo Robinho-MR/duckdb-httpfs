@@ -1,31 +1,11 @@
+#include "compat/compat.hpp"
 #include "http/httpfs.hpp"
 #include "s3/s3_provider.hpp"
 #include "s3/s3_request.hpp"
-#include "duckdb/logging/logger.hpp"
-#include "duckdb/logging/log_manager.hpp"
 
-#include "duckdb/common/atomic.hpp"
-#include "duckdb/common/exception/http_exception.hpp"
-#include "duckdb/common/file_opener.hpp"
-#include "duckdb/common/helper.hpp"
-#include "duckdb/main/http/http_util.hpp"
-#include "duckdb/common/operator/add.hpp"
-#include "duckdb/common/operator/cast_operators.hpp"
-#include "duckdb/common/operator/multiply.hpp"
-#include "duckdb/common/operator/subtract.hpp"
-#include "duckdb/common/string_util.hpp"
-#include "duckdb/common/thread.hpp"
-#include "duckdb/common/types/hash.hpp"
-#include "duckdb/common/types/interval.hpp"
-#include "duckdb/common/types/time.hpp"
-#include "duckdb/function/scalar/strftime_format.hpp"
-#include "duckdb/logging/file_system_logger.hpp"
-#include "duckdb/main/client_context.hpp"
-#include "duckdb/main/database.hpp"
-#include "duckdb/main/settings.hpp"
-#include "duckdb/main/secret/secret_manager.hpp"
-#include "duckdb/storage/external_file_cache/external_file_cache_util.hpp"
 #include "http/http_state.hpp"
+#include "http/httpfs_curl_client.hpp"
+#include "compat/secrets.hpp"
 
 #include <map>
 #include <string>
@@ -36,11 +16,12 @@ void RangeRequestNotSupportedException::Throw(const string &display_url) {
 	throw HTTPException(Exception::ConstructMessage("%s error for HTTP GET to '%s'", MESSAGE, display_url));
 }
 
-HTTPUtil &HTTPFSUtil::GetHTTPUtil(optional_ptr<FileOpener> opener) {
-	if (opener) {
-		return opener->GetHTTPUtil();
-	}
-	throw InternalException("FileOpener not provided, can't get HTTPUtil");
+HTTPFSUtil &HTTPFSUtil::GetHTTPUtil(optional_ptr<FileOpener> opener) {
+	static HTTPFSCurlUtil caching_util(true);
+	static HTTPFSCurlUtil ephemeral_util(false);
+	bool connection_caching = true;
+	FileOpener::TryGetCurrentSetting(opener, "httpfs_connection_caching", connection_caching);
+	return connection_caching ? static_cast<HTTPFSUtil &>(caching_util) : static_cast<HTTPFSUtil &>(ephemeral_util);
 }
 
 void HTTPFSUtil::LogRequest(BaseRequest &request, optional_ptr<HTTPResponse> response) {
@@ -90,16 +71,47 @@ public:
 
 private:
 	unique_ptr<HTTPFSParams> Initialize() {
-		result->Initialize(opener);
-		result->state = HTTPState::TryGetState(opener);
 		if (!opener) {
 			return std::move(result);
 		}
+		ReadCoreSettings();
+		result->state = HTTPState::TryGetState(opener);
+		result->logger = opener->GetLogger();
 		ReadSettings();
-		SetUserAgent();
+		result->user_agent = "duckdb-httpfs";
 		auto settings_reader = CreateSettingsReader();
 		ReadSecrets(*settings_reader);
+		result->ca_cert_bundle = ResolveBundle();
 		return std::move(result);
+	}
+
+	//! The CA bundle is only needed for secure connections; a failure to read it is reported on first use
+	shared_ptr<const string> ResolveBundle() {
+		try {
+			return HTTPFSUtil::ResolveCertificateBundle(opener->context, result->ca_cert_file);
+		} catch (std::exception &) {
+			if (result->enable_curl_server_cert_verification && result->enable_server_cert_verification) {
+				throw;
+			}
+			return nullptr;
+		}
+	}
+
+	void ReadCoreSettings() {
+		string proxy_setting;
+		if (FileOpener::TryGetCurrentSetting(opener, "http_proxy", proxy_setting) && !proxy_setting.empty()) {
+			idx_t port;
+			string host;
+			HTTPUtil::ParseHTTPProxyHost(proxy_setting, host, port);
+			result->http_proxy = host;
+			result->http_proxy_port = port;
+		}
+		FileOpener::TryGetCurrentSetting(opener, "http_proxy_username", result->http_proxy_username);
+		FileOpener::TryGetCurrentSetting(opener, "http_proxy_password", result->http_proxy_password);
+		FileOpener::TryGetCurrentSetting(opener, "http_retry_quota_throttled", result->retry_quota_throttled);
+		FileOpener::TryGetCurrentSetting(opener, "http_retry_throttled_wait_ms", result->retry_throttled_wait_ms);
+		FileOpener::TryGetCurrentSetting(opener, "redact_http_logs", result->redact_logs);
+		FileOpener::TryGetCurrentSetting(opener, "enable_external_access", result->enable_external_access);
 	}
 
 	void ReadSettings() {
@@ -121,50 +133,28 @@ private:
 		FileOpener::TryGetCurrentSetting(opener, "unsafe_disable_etag_checks", result->unsafe_disable_etag_checks,
 		                                 info);
 		FileOpener::TryGetCurrentSetting(opener, "s3_version_id_pinning", result->s3_version_id_pinning, info);
-		auto context = FileOpener::TryGetContext(opener);
-		Value external_cache_enabled;
-		if (context && context->IsClient() &&
-		    context->TryGetCurrentUserSetting(EnableExternalFileCacheSetting::SettingIndex, external_cache_enabled) &&
-		    external_cache_enabled.GetValue<bool>()) {
+		bool external_cache_enabled = false;
+		if (FileOpener::TryGetCurrentSetting(opener, "enable_external_file_cache", external_cache_enabled) &&
+		    external_cache_enabled) {
 			result->override_response_cache_policy = true;
 		}
 
 		// The base set of headers for every request - a matching secret merges over these per key
-		Value extra_http_headers;
-		if (TryGetSetting("extra_http_headers", extra_http_headers)) {
-			MergeExtraHeaders(extra_http_headers);
+		auto option = opener->context.GetConfig().TryGetOption("extra_http_headers");
+		if (option) {
+			MergeExtraHeaders(Value::FromCxx(option->value));
 		}
-	}
-
-	SettingLookupResult TryGetSetting(const Identifier &key, Value &value) {
-		if (info) {
-			return FileOpener::TryGetCurrentSetting(opener, key, value, *info);
-		}
-		return FileOpener::TryGetCurrentSetting(opener, key, value);
 	}
 
 	void MergeExtraHeaders(const Value &headers) {
 		if (headers.IsNull()) {
 			return;
 		}
-		if (headers.type().id() != LogicalTypeId::MAP) {
-			throw InvalidInputException("extra_http_headers must be a MAP(VARCHAR, VARCHAR), got \"%s\"",
-			                            headers.type().ToString());
+		if (!headers.IsMap()) {
+			throw InvalidInputException("extra_http_headers must be a MAP(VARCHAR, VARCHAR)");
 		}
-		for (const auto &child : MapValue::GetChildren(headers)) {
-			auto key_value = StructValue::GetChildren(child);
-			if (key_value[1].IsNull()) {
-				throw InvalidInputException("extra_http_headers value for \"%s\" must not be NULL",
-				                            key_value[0].GetValue<string>());
-			}
-			result->extra_headers[key_value[0].GetValue<string>()] = key_value[1].GetValue<string>();
-		}
-	}
-
-	void SetUserAgent() {
-		auto db = FileOpener::TryGetDatabase(opener);
-		if (db) {
-			result->user_agent = StringUtil::Format("%s %s", db->config.UserAgent(), DuckDB::SourceID());
+		for (const auto &entry : headers.MapEntries()) {
+			result->extra_headers[entry.first] = entry.second;
 		}
 	}
 
@@ -172,9 +162,7 @@ private:
 		if (!info) {
 			return false;
 		}
-		auto db = FileOpener::TryGetDatabase(opener);
-		auto aliases = db ? S3UrlScheme::GetAliasPrefixes(db->config) : vector<string>();
-		return S3UrlScheme::TryMatch(info->file.path, aliases).has_value();
+		return S3UrlScheme::TryMatch(info->file.path, S3UrlScheme::GetAliasPrefixes(opener)).has_value();
 	}
 
 	unique_ptr<KeyValueSecretReader> CreateSettingsReader() {
@@ -183,10 +171,10 @@ private:
 			vector<const char *> s3_secret_types(provider_secret_types.begin(), provider_secret_types.end());
 			s3_secret_types.push_back("http");
 			idx_t secret_type_count = s3_secret_types.size();
-			Value merge_http_secret_into_s3_request;
+			bool merge_http_secret_into_s3_request = true;
 			FileOpener::TryGetCurrentSetting(opener, "merge_http_secret_into_s3_request",
 			                                 merge_http_secret_into_s3_request);
-			if (!merge_http_secret_into_s3_request.IsNull() && !merge_http_secret_into_s3_request.GetValue<bool>()) {
+			if (!merge_http_secret_into_s3_request) {
 				secret_type_count = provider_secret_types.size();
 			}
 			return make_uniq<KeyValueSecretReader>(*opener, info, s3_secret_types.data(), secret_type_count);
@@ -203,7 +191,8 @@ private:
 			result->http_proxy = host;
 			result->http_proxy_port = port;
 		}
-		result->override_verify_ssl = settings_reader.TryGetSecretKey<bool>("verify_ssl", result->verify_ssl);
+		result->override_verify_ssl =
+		    static_cast<bool>(settings_reader.TryGetSecretKey<bool>("verify_ssl", result->verify_ssl));
 		settings_reader.TryGetSecretKey<string>("http_proxy_username", result->http_proxy_username);
 		settings_reader.TryGetSecretKey<string>("http_proxy_password", result->http_proxy_password);
 		settings_reader.TryGetSecretKey<string>("bearer_token", result->bearer_token);
@@ -263,19 +252,19 @@ HTTPFileHandle::HTTPFileHandle(BaseFileSystem &fs, const OpenFileInfo &file, Fil
 		auto &info = file.extended_info->options;
 		auto lm_entry = info.find("last_modified");
 		if (lm_entry != info.end()) {
-			last_modified = lm_entry->second.GetValue<timestamp_t>();
+			last_modified = timestamp_t(std::stoll(lm_entry->second));
 		}
 		auto etag_entry = info.find("etag");
 		if (etag_entry != info.end()) {
-			etag = StringValue::Get(etag_entry->second);
+			etag = etag_entry->second;
 		}
 		auto fs_entry = info.find("file_size");
 		if (fs_entry != info.end()) {
-			length = fs_entry->second.GetValue<uint64_t>();
+			length = std::stoull(fs_entry->second);
 		}
 		auto force_full_download_entry = info.find("force_full_download");
 		if (force_full_download_entry != info.end()) {
-			force_full_download = force_full_download_entry->second.GetValue<bool>();
+			force_full_download = force_full_download_entry->second == "true";
 		}
 		if (lm_entry != info.end() && etag_entry != info.end() && fs_entry != info.end()) {
 			// we found all relevant entries (last_modified, etag and file size)
@@ -329,17 +318,14 @@ unique_ptr<HTTPFileHandle> HTTPFileSystem::CreateHandle(const OpenFileInfo &file
 
 	auto request_session = HTTPRequestSession::Create(opener, info);
 
-	auto secret_manager = FileOpener::TryGetSecretManager(opener);
-	auto transaction = FileOpener::TryGetCatalogTransaction(opener);
 	string secret_name;
-	if (secret_manager && transaction && !(file.extended_info && file.extended_info->TryGetSecretName(secret_name))) {
-		auto secret_match = secret_manager->LookupSecret(*transaction, file.path, "bearer");
-
-		if (secret_match.HasMatch()) {
-			const auto &kv_secret = secret_match.secret_entry->secret->Cast<KeyValueSecret>();
+	if (opener && !(file.extended_info && file.extended_info->TryGetSecretName(secret_name))) {
+		auto secret_match = opener->context.LookupSecret(file.path, "bearer");
+		auto token = secret_match ? secret_match->GetValue("token") : std::nullopt;
+		if (token) {
 			auto captured = request_session->Capture();
 			auto httpfs_params = captured.snapshot->Params();
-			httpfs_params.bearer_token = kv_secret.TryGetValue("token", true).ToString();
+			httpfs_params.bearer_token = Value::FromCxx(*token).ToString();
 			request_session->TryPublish(captured.snapshot, make_shared_ptr<HTTPRequestSnapshot>(httpfs_params));
 		}
 	}
@@ -364,10 +350,6 @@ unique_ptr<FileHandle> HTTPFileSystem::OpenFileExtended(const OpenFileInfo &file
 	DUCKDB_LOG_FILE_SYSTEM_OPEN((*handle));
 
 	return std::move(handle);
-}
-
-bool HTTPFileSystem::SupportsOpenFileExtended() const {
-	return true;
 }
 
 void HTTPFileHandle::RecordNetworkSample(double total_seconds, idx_t bytes, bool sample_has_ttfb, double ttfb_seconds) {
@@ -439,8 +421,7 @@ bool HTTPFileSystem::TryRangeRequest(FileHandle &handle, const string &url, cons
 
 		ThrowRequestError(result, RequestType::GET_REQUEST);
 	}
-	throw IOException("Unknown error for HTTP %s to '%s'", EnumUtil::ToString(RequestType::GET_REQUEST),
-	                  result.display_url);
+	throw IOException("Unknown error for HTTP %s to '%s'", "GET", result.display_url);
 }
 
 bool HTTPFileSystem::ReadAt(FileHandle &handle, data_ptr_t buffer, idx_t read_size, idx_t location,
@@ -587,7 +568,7 @@ FileMetadata HTTPFileSystem::Stats(FileHandle &handle) {
 
 bool HTTPFileSystem::FileExists(const string &filename, optional_ptr<FileOpener> opener) {
 	try {
-		auto handle = OpenFile(filename, FileFlags::FILE_FLAGS_READ, opener);
+		auto handle = OpenFile(filename, FileOpenFlags::ForReading(), opener);
 		(void)handle; // suppress warning
 		return true;
 	} catch (...) {
@@ -601,9 +582,9 @@ bool HTTPFileSystem::CanHandleFile(const string &fpath) {
 
 vector<OpenFileInfo> HTTPFileSystem::Glob(const string &path, FileOpener *opener) {
 	if (path.find('*') != string::npos && opener) {
-		Value setting_val;
-		if (FileOpener::TryGetCurrentSetting(opener, "allow_asterisks_in_http_paths", setting_val) &&
-		    !setting_val.GetValue<bool>()) {
+		bool allow_asterisks = true;
+		if (FileOpener::TryGetCurrentSetting(opener, "allow_asterisks_in_http_paths", allow_asterisks) &&
+		    !allow_asterisks) {
 			throw InvalidInputException("Globs (`*`) for generic HTTP file is are not supported.\nConsider `SET "
 			                            "allow_asterisks_in_http_paths = true;` to allow this behaviour");
 		}
@@ -664,26 +645,18 @@ void HTTPFileSystem::EraseGlobalCacheEntry(const string &path) {
 
 // Get either the local, global, or no cache depending on settings
 static optional_ptr<HTTPMetadataCache> TryGetMetadataCache(optional_ptr<FileOpener> opener, HTTPFileSystem &httpfs) {
-	auto db = FileOpener::TryGetDatabase(opener);
-	auto context = FileOpener::TryGetContext(opener);
-	if (!db) {
+	if (!opener) {
 		return nullptr;
 	}
-
-	Value use_shared_cache_val;
 	bool use_shared_cache = false;
-	FileOpener::TryGetCurrentSetting(opener, "enable_http_metadata_cache", use_shared_cache_val);
-	if (!use_shared_cache_val.IsNull()) {
-		use_shared_cache = use_shared_cache_val.GetValue<bool>();
-	}
-
+	FileOpener::TryGetCurrentSetting(opener, "enable_http_metadata_cache", use_shared_cache);
 	if (use_shared_cache) {
 		return httpfs.GetGlobalCache();
-	} else if (context && context->IsClient()) {
-		return context->GetRegisteredState().GetOrCreate<HTTPMetadataCache>("http_cache",
-		                                                                    HTTPMetadataCacheMode::QUERY_LOCAL);
 	}
-	return nullptr;
+	auto cache = SharedContextState<HTTPMetadataCache>::Get(opener->context, "http_cache", [] {
+		return make_shared_ptr<HTTPMetadataCache>(HTTPMetadataCacheMode::QUERY_LOCAL);
+	});
+	return cache.get();
 }
 
 unique_ptr<CachedFileHandle> HTTPFileSystem::FullDownload(HTTPFileHandle &hfh, const HTTPReadConfig &read_config,
@@ -743,18 +716,17 @@ unique_ptr<CachedFileHandle> HTTPFileSystem::FullDownload(HTTPFileHandle &hfh, c
 }
 
 bool HTTPFileSystem::TryParseLastModifiedTime(const string &timestamp, timestamp_t &result) {
-	StrpTimeFormat::ParseResult parse_result;
-	if (!StrpTimeFormat::TryParse("%a, %d %h %Y %T %Z", timestamp, parse_result)) {
-		return false;
-	}
-	if (!parse_result.TryToTimestamp(result)) {
-		return false;
-	}
-	return true;
+	return TryParseHTTPDate(timestamp, result);
 }
 
 static bool TryParseNonNegativeSeconds(const string &input, int64_t &result) {
-	return TryCast::Operation<string_t, int64_t>(string_t(input), result) && result >= 0;
+	try {
+		size_t consumed = 0;
+		result = std::stoll(input, &consumed);
+		return consumed == input.size() && result >= 0;
+	} catch (std::exception &) {
+		return false;
+	}
 }
 
 static vector<string> GetCacheControlDirectives(const HTTPHeaders &headers) {
@@ -1089,9 +1061,10 @@ HTTPRequestResult HTTPFileHandle::RetryFileInfoWithRange(HTTPFileSystem &hfs, ti
 		if (head_response->status == HTTPStatusCode::OK_200) {
 			return head_result;
 		}
-		const ErrorData error(hfs.GetHTTPError(head_result, RequestType::HEAD_REQUEST));
-		error.Throw("Unable to determine the file size: the ranged GET did not expose "
-		            "Content-Range (a browser hides it unless the server's CORS rules expose it).\n\n");
+		const auto error = hfs.GetHTTPError(head_result, RequestType::HEAD_REQUEST);
+		throw HTTPException(string("Unable to determine the file size: the ranged GET did not expose "
+		                           "Content-Range (a browser hides it unless the server's CORS rules expose it).\n\n") +
+		                    error.what());
 	}
 	if (response->status == HTTPStatusCode::PartialContent_206 || response->status == HTTPStatusCode::Accepted_202 ||
 	    response->status == HTTPStatusCode::OK_200) {
@@ -1153,15 +1126,7 @@ HTTPRequestResult HTTPFileHandle::LoadFileInfo() {
 }
 
 void HTTPFileHandle::InitializeLogger(FileOpener &opener) {
-	auto &context = opener.TryGetContext();
-	if (context.IsClient()) {
-		logger = context.GetLoggerPtr();
-		return;
-	}
-	auto database = opener.TryGetDatabase();
-	if (database) {
-		logger = database->GetLogManager().GlobalLoggerReference();
-	}
+	logger = opener.GetLogger();
 }
 
 void HTTPFileHandle::InitializeFromCacheEntry(const HTTPMetadataCacheEntry &cache_entry) {
@@ -1192,24 +1157,9 @@ HTTPMetadataCacheEntry HTTPFileHandle::GetCacheEntry() const {
 }
 
 void HTTPFileHandle::InitializeRequestState(const OpenFileInfo &file, optional_ptr<FileOpener> opener) {
-	auto context = FileOpener::TryGetContext(opener);
-	auto database = FileOpener::TryGetDatabase(opener);
-	if (context) {
-		buffer_allocator = BufferAllocator::Get(*context);
-	} else {
-		buffer_allocator = database ? BufferAllocator::Get(*database) : Allocator::DefaultAllocator();
-	}
+	buffer_allocator = Allocator::DefaultAllocator();
 	auto captured = request_session->Capture();
 	auto snapshot_params = captured.snapshot->Params();
-	if (database) {
-		optional_ptr<Context> cache_context;
-		if (context && context->IsClient()) {
-			cache_context = context;
-		}
-		const auto validation = ExternalFileCacheUtil::GetCacheValidationMode(file, cache_context, *database);
-		snapshot_params.override_response_cache_policy =
-		    snapshot_params.override_response_cache_policy || validation == CacheValidationMode::NO_VALIDATION;
-	}
 	snapshot_params.state = HTTPState::TryGetState(opener);
 	if (!snapshot_params.state) {
 		snapshot_params.state = make_shared_ptr<HTTPState>();

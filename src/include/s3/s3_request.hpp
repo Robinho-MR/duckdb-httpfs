@@ -1,9 +1,9 @@
 #pragma once
 
+#include "compat/compat.hpp"
+
 #include "http/httpfs.hpp"
 #include "s3/s3_url.hpp"
-
-#include "duckdb/common/encryption_state.hpp"
 
 #include <functional>
 #include <initializer_list>
@@ -11,8 +11,6 @@
 
 namespace duckdb {
 
-class ClientContext;
-class DatabaseInstance;
 class HTTPRetryBudget;
 class HTTPRetryDecision;
 class S3FileHandle;
@@ -92,8 +90,8 @@ private:
 struct S3RequestSnapshot : public HTTPRequestSnapshot {
 public:
 	S3RequestSnapshot(const HTTPFSParams &http_params, const S3AuthParams &auth_params_p, OpenFileInfo file_p,
-	                  weak_ptr<ClientContext> client_context_p = {}, bool credential_refresh_enabled_p = true,
-	                  bool region_redirected_p = false, idx_t credential_generation_p = 0,
+	                  bool credential_refresh_enabled_p = true, bool region_redirected_p = false,
+	                  idx_t credential_generation_p = 0,
 	                  optional<S3MultipartUploadPolicy> multipart_upload_policy_p = {});
 
 public:
@@ -109,7 +107,6 @@ public:
 	S3AuthParams auth_params;
 	//! The original file and all its options, including the secret selected for credential refresh.
 	OpenFileInfo file;
-	weak_ptr<ClientContext> client_context;
 	bool credential_refresh_enabled;
 	bool region_redirected;
 	idx_t credential_generation;
@@ -175,8 +172,7 @@ struct S3RequestUtil {
 	                                 const S3AuthParams &auth_params, string date_now = "", string datetime_now = "",
 	                                 string payload_hash = "", string content_type = "", string content_md5 = "",
 	                                 const HTTPConfiguredHeaders &configured_headers = {},
-	                                 const HTTPReadCondition &read_condition = {},
-	                                 optional_ptr<DatabaseInstance> database = nullptr);
+	                                 const HTTPReadCondition &read_condition = {}, bool external_access_enabled = true);
 	static string GetPayloadHash(EncryptionUtil &encryption_util, const_data_ptr_t buffer, idx_t buffer_len);
 	static bool IsRequestTimeout(const HTTPResponse &response);
 	static bool IsRetryableReceivedResponse(const HTTPResponse &response);

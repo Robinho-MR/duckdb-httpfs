@@ -1,78 +1,29 @@
-cmake_minimum_required(VERSION 2.8.12...3.29)
+cmake_minimum_required(VERSION 3.5...3.29)
 
+set(TARGET_NAME httpfs)
 project(HTTPFsExtension)
 
-add_extension_definitions()
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED True)
 
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  add_compile_options(-Wpessimizing-move)
-endif()
+include_directories(src/include)
+include_directories(${DUCKDB_MODULE_BASE_DIR}/tools/cpp)
 
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-  add_compile_options(-Werror=thread-safety)
-  add_compile_options(-Werror=mismatched-tags)
-endif()
+find_package(OpenSSL REQUIRED)
+find_package(CURL REQUIRED)
+include_directories(${OPENSSL_INCLUDE_DIR})
+include_directories(${CURL_INCLUDE_DIRS})
 
-if(NOT EMSCRIPTEN)
-  add_definitions(-DOVERRIDE_ENCRYPTION_UTILS=1)
-else()
-  set(DUCKDB_EXTENSION_HTTPFS_LINKED_LIBS
-      "../../third_party/mbedtls/libduckdb_mbedtls.a")
-endif()
+file(GLOB_RECURSE EXTENSION_SOURCES CONFIGURE_DEPENDS src/*.cpp)
 
-if(NOT EMSCRIPTEN)
-  if(MINGW)
-    set(OPENSSL_USE_STATIC_LIBS TRUE)
-  endif()
+# The extension is written against the stable C++ API; the loadable flavor links its C-API-backed archive
+build_loadable_extension_capi_unstable(${TARGET_NAME} "" ${EXTENSION_SOURCES})
+target_link_libraries(${TARGET_NAME}_loadable_extension duckdb_cpp_api_loadable
+                      ${CURL_LIBRARIES} ${OPENSSL_LIBRARIES})
+target_compile_definitions(${TARGET_NAME}_loadable_extension
+                           PRIVATE DUCKDB_CPP_API_LOADABLE)
 
-  find_package(OpenSSL REQUIRED)
-  find_package(CURL REQUIRED)
-  include_directories(${OPENSSL_INCLUDE_DIR})
-  include_directories(${CURL_INCLUDE_DIRS})
-endif()
-
-include_directories(src/include ${DUCKDB_MODULE_BASE_DIR}/third_party/httplib)
-add_subdirectory(src)
-set(EXTENSION_SOURCES ${ALL_OBJECT_FILES})
-
-build_static_extension(httpfs ${EXTENSION_SOURCES})
-
-set(PARAMETERS "-warnings")
-build_loadable_extension(httpfs ${PARAMETERS} ${EXTENSION_SOURCES})
-
-if(EMSCRIPTEN)
-  target_link_libraries(httpfs_loadable_extension duckdb_mbedtls)
-else()
-  # Link dependencies into extension
-  target_link_libraries(httpfs_loadable_extension ${CURL_LIBRARIES})
-  target_link_libraries(httpfs_extension ${CURL_LIBRARIES})
-
-  target_link_libraries(httpfs_loadable_extension duckdb_mbedtls
-                        ${OPENSSL_LIBRARIES})
-  target_link_libraries(httpfs_extension duckdb_mbedtls ${OPENSSL_LIBRARIES})
-
-  if(APPLE)
-    find_library(COREFOUNDATION_FRAMEWORK CoreFoundation)
-    find_library(SECURITY_FRAMEWORK Security)
-    target_link_libraries(httpfs_loadable_extension ${COREFOUNDATION_FRAMEWORK}
-                          ${SECURITY_FRAMEWORK})
-    target_link_libraries(httpfs_extension ${COREFOUNDATION_FRAMEWORK}
-                          ${SECURITY_FRAMEWORK})
-  endif()
-
-  if(MINGW)
-    find_package(ZLIB)
-    target_link_libraries(httpfs_loadable_extension ZLIB::ZLIB -lcrypt32)
-    target_link_libraries(httpfs_extension ZLIB::ZLIB -lcrypt32)
-  endif()
-endif()
-
-install(
-  TARGETS httpfs_extension
-  EXPORT "${DUCKDB_EXPORT_SET}"
-  LIBRARY DESTINATION "${INSTALL_LIB_DIR}"
-  ARCHIVE DESTINATION "${INSTALL_LIB_DIR}")
-
-if(BUILD_UNITTESTS AND NOT EMSCRIPTEN)
-  add_subdirectory(test/unittest)
-endif()
+# The static flavor is part of the DuckDB binaries
+build_static_extension_capi_unstable(${TARGET_NAME} "" ${EXTENSION_SOURCES})
+target_link_libraries(${TARGET_NAME}_extension duckdb_cpp_api ${CURL_LIBRARIES}
+                      ${OPENSSL_LIBRARIES})

@@ -1,6 +1,5 @@
+#include "compat/compat.hpp"
 #include "s3/s3_endpoint.hpp"
-
-#include "duckdb/common/string_util.hpp"
 
 namespace duckdb {
 

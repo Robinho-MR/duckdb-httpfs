@@ -1,19 +1,11 @@
+#include "compat/compat.hpp"
 #include "s3/s3fs.hpp"
 
 #include "s3/s3_provider.hpp"
 #include "s3/s3_upload_session.hpp"
 #include "s3/s3_url.hpp"
 
-#include "duckdb/common/helper.hpp"
-#include "duckdb/logging/file_system_logger.hpp"
-#include "duckdb/logging/logger.hpp"
-#include "duckdb/main/config.hpp"
-#include "duckdb/storage/buffer_manager.hpp"
-
 namespace duckdb {
-
-S3FileSystem::S3FileSystem(BufferManager &buffer_manager_p) : buffer_manager(buffer_manager_p) {
-}
 
 S3FileHandle::UploadClaim::UploadClaim(S3FileHandle &handle_p, optional_ptr<S3UploadSession> session_p)
     : handle(handle_p), session(session_p) {
@@ -44,8 +36,7 @@ S3FileHandle::S3FileHandle(BaseFileSystem &fs, const OpenFileInfo &file, FileOpe
 	auto captured = request_session->Capture();
 	request_session->TryPublish(captured.snapshot,
 	                            make_shared_ptr<S3RequestSnapshot>(captured.snapshot->Params(), auth_params_p, file,
-	                                                               weak_ptr<ClientContext>(), true, false, 0,
-	                                                               std::move(multipart_upload_policy)));
+	                                                               true, false, 0, std::move(multipart_upload_policy)));
 	auto_fallback_to_full_file_download = false;
 	if (flags.OpenForReading() && flags.OpenForWriting()) {
 		throw NotImplementedException("Cannot open an HTTP file for both reading and writing");
@@ -55,7 +46,7 @@ S3FileHandle::S3FileHandle(BaseFileSystem &fs, const OpenFileInfo &file, FileOpe
 	if (file.extended_info) {
 		auto entry = file.extended_info->options.find("s3_region");
 		if (entry != file.extended_info->options.end()) {
-			SetRegion(entry->second.ToString());
+			SetRegion(entry->second);
 		}
 	}
 	if (flags.OpenForWriting()) {
@@ -198,15 +189,7 @@ void S3FileHandle::AbortUpload() {
 }
 
 EncryptionUtil &S3FileSystem::GetEncryptionUtil() {
-	auto &config = DBConfig::GetConfig(GetBufferManager().GetDatabase());
-	if (!config.encryption_util) {
-		throw InternalException("HTTPFS encryption util has not been initialized");
-	}
-	return *config.encryption_util;
-}
-
-BufferManager &S3FileSystem::GetBufferManager() {
-	return buffer_manager;
+	return EncryptionUtil::Get();
 }
 
 unique_ptr<HTTPFileHandle> S3FileSystem::CreateHandle(const OpenFileInfo &file, FileOpenFlags flags,
@@ -246,17 +229,11 @@ HTTPMetadataCacheEntry S3FileHandle::GetCacheEntry() const {
 }
 
 void S3FileHandle::Initialize(const OpenFileInfo &file, optional_ptr<FileOpener> opener) {
-	auto context = Context::TryGetClientContext(FileOpener::TryGetContext(opener));
 	auto refresh_enabled = S3RequestExecutor::CredentialRefreshEnabled(opener);
 	{
 		auto captured = request_session->Capture();
 		auto &snapshot = captured.snapshot->Cast<S3RequestSnapshot>();
-		weak_ptr<ClientContext> weak_context;
-		if (context && refresh_enabled) {
-			weak_context = context->shared_from_this();
-		}
 		auto replacement = snapshot.Copy();
-		replacement->client_context = std::move(weak_context);
 		replacement->credential_refresh_enabled = refresh_enabled;
 		request_session->TryPublish(captured.snapshot, std::move(replacement));
 	}
@@ -272,8 +249,7 @@ bool S3FileSystem::CanHandleFile(const string &fpath) {
 	if (fpath.find("://") == string::npos) {
 		return false;
 	}
-	auto &config = DBConfig::GetConfig(GetBufferManager().GetDatabase());
-	return S3UrlScheme::TryMatch(fpath, S3UrlScheme::GetAliasPrefixes(config)).has_value();
+	return S3UrlScheme::TryMatch(fpath, S3UrlScheme::GetCachedAliasPrefixes()).has_value();
 }
 
 bool S3FileSystem::OnDiskFile(FileHandle &) {
@@ -285,14 +261,6 @@ FileWriteMode S3FileSystem::GetWriteMode(FileHandle &) {
 }
 
 bool S3FileSystem::DirectoryExists(const string &, optional_ptr<FileOpener>) {
-	return true;
-}
-
-bool S3FileSystem::SupportsListFilesExtended() const {
-	return true;
-}
-
-bool S3FileSystem::SupportsGlobExtended() const {
 	return true;
 }
 

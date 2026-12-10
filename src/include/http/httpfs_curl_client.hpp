@@ -1,5 +1,7 @@
 #pragma once
 
+#include "compat/compat.hpp"
+
 #include <cerrno>
 #include <curl/curl.h>
 #include <utility>

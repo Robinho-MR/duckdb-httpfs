@@ -1,8 +1,7 @@
+#include "compat/compat.hpp"
 #include "http/httpfs_transport.hpp"
 
 #include "http/httpfs_client.hpp"
-
-#include "duckdb/common/string_util.hpp"
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #include <cerrno>

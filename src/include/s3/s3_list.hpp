@@ -1,5 +1,7 @@
 #pragma once
 
+#include "compat/compat.hpp"
+
 #include "s3/s3_request.hpp"
 #include "s3/s3_xml_response.hpp"
 

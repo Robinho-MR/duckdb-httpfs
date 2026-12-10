@@ -1,13 +1,11 @@
 #pragma once
 
-namespace duckdb {
-class DatabaseInstance;
+#include "compat/compat.hpp"
 
-struct DBConfig;
+namespace duckdb {
 
 struct HTTPSettings {
-	static void Register(DBConfig &config);
-	static void Initialize(DatabaseInstance &db);
+	static void Register(cxx::Extension &extension, cxx::Factory &factory);
 };
 
 } // namespace duckdb

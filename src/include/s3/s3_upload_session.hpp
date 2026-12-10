@@ -1,12 +1,8 @@
 #pragma once
 
-#include "s3/s3_settings.hpp"
+#include "compat/compat.hpp"
 
-#include "duckdb/common/error_data.hpp"
-#include "duckdb/common/helper.hpp"
-#include "duckdb/common/mutex.hpp"
-#include "duckdb/common/shared_ptr.hpp"
-#include "duckdb/storage/buffer/buffer_handle.hpp"
+#include "s3/s3_settings.hpp"
 
 #include <condition_variable>
 
@@ -38,14 +34,14 @@ private:
 
 	//! Buffered write preparation.
 	struct BufferedPart {
-		BufferedPart(BufferHandle buffer_p, idx_t capacity_p) : buffer(std::move(buffer_p)), capacity(capacity_p) {
+		BufferedPart(AllocatedData buffer_p, idx_t capacity_p) : buffer(std::move(buffer_p)), capacity(capacity_p) {
 		}
 
 		data_ptr_t Ptr() {
-			return buffer.GetDataMutable();
+			return buffer.get();
 		}
 
-		BufferHandle buffer;
+		AllocatedData buffer;
 		const idx_t capacity;
 		idx_t size = 0;
 	};

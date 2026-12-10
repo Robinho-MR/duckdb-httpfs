@@ -1,58 +1,61 @@
+#include "compat/compat.hpp"
 #include "s3/s3_settings.hpp"
 
+#include "compat/options.hpp"
 #include "s3/s3_auth.hpp"
-#include "duckdb/common/exception.hpp"
-#include "duckdb/common/mutex.hpp"
-#include "duckdb/main/config.hpp"
-#include "duckdb/storage/storage_info.hpp"
 
 namespace duckdb {
 
 namespace {
 
-class S3URLParametersOption : public ExtensionOptionInfo {
-private:
-	enum class State : uint8_t { DEFAULT, ENABLED, DISABLED };
+//! The state of s3_enable_deprecated_url_parameters. NULL and true are reversible; only an explicit false locks it.
+enum class URLParametersState : uint8_t { DEFAULT, ENABLED, DISABLED };
+std::atomic<uint8_t> url_parameters_state {static_cast<uint8_t>(URLParametersState::DEFAULT)};
 
-public:
-	static constexpr const char *NAME = "s3_enable_deprecated_url_parameters";
+constexpr const char *URL_PARAMETERS_OPTION = "s3_enable_deprecated_url_parameters";
+constexpr uint64_t BLOCK_SIZE = 262144 + 8;
 
-	void Set(const Value &value) const {
-		// NULL and true are reversible; only explicit false locks the setting.
-		const auto next = value.IsNull() ? State::DEFAULT : value.GetValue<bool>() ? State::ENABLED : State::DISABLED;
-		lock_guard<mutex> guard(state_lock);
-		if (state == State::DISABLED && next != State::DISABLED) {
-			throw InvalidInputException("%s cannot be changed after being explicitly disabled", NAME);
-		}
-		state = next;
+//! Parses a memory size such as "80GB" or "512MiB" to bytes
+idx_t ParseMemoryLimit(const string &input) {
+	string text = input;
+	StringUtil::Trim(text);
+	idx_t position = 0;
+	while (position < text.size() &&
+	       (std::isdigit(static_cast<unsigned char>(text[position])) || text[position] == '.')) {
+		position++;
 	}
-
-	void OnSet(ClientContext &, SetScope, Value &parameter, bool) const override {
-		Set(parameter);
+	if (position == 0) {
+		throw InvalidInputException("Unable to parse memory size \"%s\"", input);
 	}
-
-	bool Enabled() const {
-		lock_guard<mutex> guard(state_lock);
-		return state == State::ENABLED;
+	double number = std::stod(text.substr(0, position));
+	auto unit = StringUtil::Lower(text.substr(position));
+	StringUtil::Trim(unit);
+	double multiplier = 1;
+	if (unit.empty() || unit == "b" || unit == "byte" || unit == "bytes") {
+		multiplier = 1;
+	} else if (unit == "kb" || unit == "k") {
+		multiplier = 1000.0;
+	} else if (unit == "mb" || unit == "m") {
+		multiplier = 1000.0 * 1000.0;
+	} else if (unit == "gb" || unit == "g") {
+		multiplier = 1000.0 * 1000.0 * 1000.0;
+	} else if (unit == "tb" || unit == "t") {
+		multiplier = 1000.0 * 1000.0 * 1000.0 * 1000.0;
+	} else if (unit == "kib") {
+		multiplier = 1024.0;
+	} else if (unit == "mib") {
+		multiplier = 1024.0 * 1024.0;
+	} else if (unit == "gib") {
+		multiplier = 1024.0 * 1024.0 * 1024.0;
+	} else if (unit == "tib") {
+		multiplier = 1024.0 * 1024.0 * 1024.0 * 1024.0;
+	} else {
+		throw InvalidInputException("Unknown unit for memory size \"%s\"", input);
 	}
-
-private:
-	// Core stores the SQL value after OnSet. This state remains authoritative even
-	// if concurrent setters publish their SQL values in a different order.
-	mutable mutex state_lock;
-	mutable State state = State::DEFAULT;
-};
+	return static_cast<idx_t>(number * multiplier);
+}
 
 struct S3UploadSizing {
-	// DuckDB versions return either idx_t or optional_idx from ParseMemoryLimit.
-	static idx_t ResolveMemoryLimit(idx_t limit) {
-		return limit;
-	}
-
-	static idx_t ResolveMemoryLimit(optional_idx limit) {
-		return limit.IsValid() ? limit.GetIndex() : NumericLimits<idx_t>::Maximum();
-	}
-
 	static bool ScheduleCovers(uint64_t initial_part_size, uint64_t max_file_size, idx_t max_parts,
 	                           idx_t growth_interval, idx_t maximum_part_size) {
 		uint64_t capacity = 0;
@@ -85,7 +88,7 @@ struct S3UploadSizing {
 
 	static idx_t InitialPartSize(uint64_t max_file_size, idx_t max_parts, idx_t growth_interval,
 	                             const S3MultipartUploadPolicy &policy) {
-		const auto block_size = NumericCast<uint64_t>(Storage::DEFAULT_BLOCK_SIZE + Storage::DEFAULT_BLOCK_HEADER_SIZE);
+		const auto block_size = BLOCK_SIZE;
 		D_ASSERT(policy.minimum_part_size % block_size == 0);
 		D_ASSERT(policy.maximum_part_size % block_size == 0);
 		auto lower = NumericCast<uint64_t>(policy.minimum_part_size) / block_size;
@@ -131,7 +134,7 @@ static void ValidateMultipartUploadPolicy(const S3MultipartUploadPolicy &policy)
 	}
 	switch (policy.part_size_strategy) {
 	case S3MultipartPartSizeStrategy::ADAPTIVE: {
-		const auto block_size = Storage::DEFAULT_BLOCK_SIZE + Storage::DEFAULT_BLOCK_HEADER_SIZE;
+		const auto block_size = BLOCK_SIZE;
 		if (policy.minimum_part_size % block_size != 0 || policy.maximum_part_size % block_size != 0) {
 			throw InvalidConfigurationException("Adaptive S3 multipart upload policy part sizes must be block aligned");
 		}
@@ -146,8 +149,64 @@ static void ValidateMultipartUploadPolicy(const S3MultipartUploadPolicy &policy)
 
 } // namespace
 
-static void SetS3URLStyle(ClientContext &, SetScope, Value &parameter) {
-	S3AuthURLParams::ParseStyle(StringValue::Get(parameter));
+static string ReadText(const cxx::Value &value) {
+	auto text = value.Get<cxx::varchar_t>();
+	return string(text.data(), text.size());
+}
+
+static void SetS3URLStyle(cxx::CustomOption::UpdateInput &input) {
+	auto value = input.GetValue();
+	if (!value.IsNull()) {
+		S3AuthURLParams::ParseStyle(ReadText(value));
+	}
+}
+
+static void SetURLParameters(cxx::CustomOption::UpdateInput &input) {
+	auto value = input.GetValue();
+	const auto next = value.IsNull()      ? URLParametersState::DEFAULT
+	                  : value.Get<bool>() ? URLParametersState::ENABLED
+	                                      : URLParametersState::DISABLED;
+	auto current = url_parameters_state.load();
+	do {
+		if (current == static_cast<uint8_t>(URLParametersState::DISABLED) && next != URLParametersState::DISABLED) {
+			throw InvalidInputException("%s cannot be changed after being explicitly disabled", URL_PARAMETERS_OPTION);
+		}
+	} while (!url_parameters_state.compare_exchange_weak(current, static_cast<uint8_t>(next)));
+}
+
+static void SetURLSchemeAliases(cxx::CustomOption::UpdateInput &input) {
+	if (input.GetScope() != cxx::SettingScope::GLOBAL) {
+		throw InvalidInputException("s3_url_scheme_aliases can only be set globally");
+	}
+	auto value = input.GetValue();
+	vector<string> aliases;
+	if (!value.IsNull()) {
+		for (idx_t i = 0; i < value.GetChildCount(); i++) {
+			auto element = value.GetChild(i);
+			if (element.IsNull()) {
+				throw InvalidInputException("s3_url_scheme_aliases does not accept NULL elements");
+			}
+			aliases.push_back(ReadText(element));
+		}
+	}
+	auto normalized = S3UrlScheme::NormalizeAliases(aliases);
+	auto &factory = input.GetContext().GetFactory();
+	if (normalized.empty()) {
+		input.SetValue(cxx::Value::CreateList(factory, factory.ParseType("VARCHAR")));
+		return;
+	}
+	vector<cxx::Value> values;
+	for (auto &alias : normalized) {
+		values.push_back(cxx::Value::Create(factory, cxx::varchar_t(alias.c_str())));
+	}
+	input.SetValue(cxx::Value::CreateList(factory, values));
+}
+
+static void ValidateListConcurrency(cxx::CustomOption::UpdateInput &input) {
+	auto value = input.GetValue();
+	if (value.IsNull() || value.Get<uint64_t>() == 0) {
+		throw InvalidInputException("s3_list_concurrency must be at least 1");
+	}
 }
 
 S3UploadConfig S3UploadConfig::Create(uint64_t max_file_size, uint64_t max_parts,
@@ -185,21 +244,13 @@ S3UploadConfig S3UploadConfig::Create(uint64_t max_file_size, uint64_t max_parts
 }
 
 S3UploadConfig S3UploadConfig::ReadFrom(optional_ptr<FileOpener> opener, const S3MultipartUploadPolicy &policy) {
-	uint64_t uploader_max_filesize;
-	uint64_t max_parts_per_file;
-	Value value;
-
-	if (FileOpener::TryGetCurrentSetting(opener, "s3_uploader_max_filesize", value)) {
-		uploader_max_filesize =
-		    S3UploadSizing::ResolveMemoryLimit(DBConfig::ParseMemoryLimit(value.GetValue<string>()));
-	} else {
-		uploader_max_filesize = S3UploadConfig::DEFAULT_MAX_FILESIZE;
+	uint64_t uploader_max_filesize = S3UploadConfig::DEFAULT_MAX_FILESIZE;
+	uint64_t max_parts_per_file = S3UploadConfig::DEFAULT_MAX_PARTS_PER_FILE;
+	string filesize_text;
+	if (FileOpener::TryGetCurrentSetting(opener, "s3_uploader_max_filesize", filesize_text)) {
+		uploader_max_filesize = ParseMemoryLimit(filesize_text);
 	}
-	if (FileOpener::TryGetCurrentSetting(opener, "s3_uploader_max_parts_per_file", value)) {
-		max_parts_per_file = value.GetValue<uint64_t>();
-	} else {
-		max_parts_per_file = S3UploadConfig::DEFAULT_MAX_PARTS_PER_FILE;
-	}
+	FileOpener::TryGetCurrentSetting(opener, "s3_uploader_max_parts_per_file", max_parts_per_file);
 	return Create(uploader_max_filesize, max_parts_per_file, policy);
 }
 
@@ -226,109 +277,82 @@ bool S3UploadConfig::HasPartCapacity(idx_t reserved_parts) const {
 	return reserved_parts < max_parts;
 }
 
-void S3Settings::Register(DBConfig &config) {
-	if (!config.HasExtensionOption(S3URLParametersOption::NAME)) {
-		auto state = make_shared_ptr<S3URLParametersOption>();
-		Value initial(LogicalType::BOOLEAN);
-		auto entry = config.options.unrecognized_options.find(S3URLParametersOption::NAME);
-		if (entry != config.options.unrecognized_options.end()) {
-			initial = entry->second.DefaultCastAs(LogicalType::BOOLEAN);
+//! The value an environment variable gives to an option, if it is set
+static const char *EnvironmentValue(std::initializer_list<const char *> names) {
+	const char *result = nullptr;
+	for (auto name : names) {
+		if (std::getenv(name)) {
+			result = std::getenv(name);
 		}
-		state->Set(initial);
-		ExtensionOption option("Enable deprecated S3 URL parameters. NULL disables them by default; "
-		                       "false permanently disables them for this database instance.",
-		                       LogicalType::BOOLEAN, nullptr, Value(LogicalType::BOOLEAN), SetScope::GLOBAL, false,
-		                       false);
-		option.supports_session = false;
-		option.info = std::move(state);
-		config.AddExtensionOption(S3URLParametersOption::NAME, std::move(option));
-		// NULL defaults are not stored by AddExtensionOption, but must be readable through current_setting().
-		config.SetOption(S3URLParametersOption::NAME, std::move(initial));
 	}
-	// Superseded by the matching secret keys
-	config.AddExtensionOption("s3_region", "S3 Region", LogicalType::VARCHAR, Value(), nullptr, SetScope::SESSION,
-	                          false, true);
-	config.AddExtensionOption("s3_access_key_id", "S3 Access Key ID", LogicalType::VARCHAR, Value(), nullptr,
-	                          SetScope::SESSION, false, true);
-	config.AddExtensionOption("s3_secret_access_key", "S3 Access Key", LogicalType::VARCHAR, Value(), nullptr,
-	                          SetScope::SESSION, false, true);
-	config.AddExtensionOption("s3_session_token", "S3 Session Token", LogicalType::VARCHAR, Value(), nullptr,
-	                          SetScope::SESSION, false, true);
-	config.AddExtensionOption("s3_endpoint", "S3 Endpoint", LogicalType::VARCHAR, Value(), nullptr, SetScope::SESSION,
-	                          false, true);
-	config.AddExtensionOption("s3_url_style", "S3 URL style", LogicalType::VARCHAR, Value("vhost"), SetS3URLStyle,
-	                          SetScope::SESSION, false, true);
-	config.AddExtensionOption("s3_use_ssl", "S3 use SSL", LogicalType::BOOLEAN, Value(true), nullptr, SetScope::SESSION,
-	                          false, true);
-	config.AddExtensionOption("s3_use_global_endpoint",
-	                          "Address S3 buckets of unknown region through s3.amazonaws.com, which routes to their "
-	                          "region and reports a wrong region in a way a browser can read",
-	                          LogicalType::BOOLEAN, Value(S3AuthConfig::USE_GLOBAL_ENDPOINT_DEFAULT), nullptr,
-	                          SetScope::SESSION, false, false);
-	config.AddExtensionOption("s3_kms_key_id", "S3 KMS Key ID", LogicalType::VARCHAR, Value(), nullptr,
-	                          SetScope::SESSION, false, true);
-	config.AddExtensionOption("s3_url_compatibility_mode", "Disable Globs and Query Parameters on S3 URLs",
-	                          LogicalType::BOOLEAN, Value(false), nullptr, SetScope::SESSION, false, true);
-	config.AddExtensionOption("s3_requester_pays", "S3 use requester pays mode", LogicalType::BOOLEAN, Value(false),
-	                          nullptr, SetScope::SESSION, false, true);
-	config.AddExtensionOption("gcs_user_project", "GCS billing project for Requester Pays", LogicalType::VARCHAR,
-	                          Value(), nullptr, SetScope::SESSION, false, true);
-	config.AddExtensionOption(
-	    "s3_url_scheme_aliases",
-	    "Additional URL schemes routed to the S3-compatible filesystem (e.g. ['oss', 'cos']). "
-	    "Can only be set globally; secrets for aliased schemes need an explicit SCOPE.",
-	    LogicalType::LIST(LogicalType::VARCHAR), Value::LIST(LogicalType::VARCHAR, vector<Value>()),
-	    [](ClientContext &context, SetScope scope, Value &parameter) {
-		    if (scope == SetScope::SESSION || scope == SetScope::LOCAL) {
-			    throw InvalidInputException("s3_url_scheme_aliases can only be set globally");
-		    }
-		    // Validate only: routing reads the stored value from DBConfig
-		    parameter = S3UrlScheme::NormalizeAliases(parameter);
-	    },
-	    SetScope::GLOBAL);
-	config.AddExtensionOption(
-	    "s3_allow_recursive_globbing",
-	    "Whether globs on S3-like storage are optimized with recursive strategy (alternative is listing)",
-	    LogicalType::BOOLEAN, Value(true));
-	config.AddExtensionOption(
-	    "s3_list_concurrency",
-	    "Maximum number of concurrent LIST requests issued while expanding an S3 glob. The window is also bounded "
-	    "by async_threads + 1 and shrinks automatically when the server throttles.",
-	    LogicalType::UBIGINT, Value::UBIGINT(S3Settings::DEFAULT_LIST_CONCURRENCY),
-	    [](ClientContext &, SetScope, Value &parameter) {
-		    if (parameter.IsNull() || parameter.GetValue<uint64_t>() == 0) {
-			    throw InvalidInputException("s3_list_concurrency must be at least 1");
-		    }
-	    });
-	config.AddExtensionOption("s3_uploader_max_filesize", "Maximum size of an S3 upload", LogicalType::VARCHAR, "80GB");
-	config.AddExtensionOption("s3_uploader_max_parts_per_file", "Maximum number of parts in an S3 multipart upload",
-	                          LogicalType::UBIGINT, Value::UBIGINT(10000));
-	config.AddExtensionOption("s3_version_id_pinning", "Pin S3 reads to a specific object version for consistency",
-	                          LogicalType::BOOLEAN, Value(false));
-	config.AddExtensionOption("merge_http_secret_into_s3_request", "Merges HTTP secret parameters into S3 requests",
-	                          LogicalType::BOOLEAN, Value(true));
-	config.AddExtensionOption("httpfs_enable_credential_refresh", "Enable credential refresh for HTTPFS S3 secrets",
-	                          LogicalType::BOOLEAN, Value(true));
-	config.AddExtensionOption("enable_global_s3_configuration",
-	                          "Automatically fetch AWS credentials from environment variables.", LogicalType::BOOLEAN,
-	                          Value::BOOLEAN(true));
+	return result;
 }
 
-void S3Settings::Initialize(DBConfig &config) {
-	auto provider = make_uniq<AWSEnvironmentCredentialsProvider>(config);
-	provider->SetAll();
+static bool EnvironmentBoolean(const char *name, bool fallback) {
+	auto value = std::getenv(name);
+	if (!value) {
+		return fallback;
+	}
+	return StringUtil::Lower(value) != "false";
 }
 
-bool S3Settings::URLParametersEnabled(optional_ptr<FileOpener> opener) {
-	auto db = FileOpener::TryGetDatabase(opener);
-	if (!db) {
-		return false;
-	}
-	ExtensionOption option;
-	if (!DBConfig::GetConfig(*db).TryGetExtensionOption(S3URLParametersOption::NAME, option)) {
-		return false;
-	}
-	return option.info->Cast<S3URLParametersOption>().Enabled();
+void S3Settings::Register(cxx::Extension &extension, cxx::Factory &factory) {
+	OptionRegistrar options(extension, factory);
+	options.Boolean(URL_PARAMETERS_OPTION,
+	                "Enable deprecated S3 URL parameters. NULL disables them by default; false permanently disables "
+	                "them for this database instance.",
+	                false, SetURLParameters, cxx::SettingScope::GLOBAL);
+	// Superseded by the matching secret keys; their defaults come from the AWS environment
+	options.Varchar("s3_region", "S3 Region",
+	                EnvironmentValue({AWSEnvironmentCredentialsProvider::DEFAULT_REGION_ENV_VAR,
+	                                  AWSEnvironmentCredentialsProvider::REGION_ENV_VAR}));
+	options.Varchar("s3_access_key_id", "S3 Access Key ID",
+	                EnvironmentValue({AWSEnvironmentCredentialsProvider::ACCESS_KEY_ENV_VAR}));
+	options.Varchar("s3_secret_access_key", "S3 Access Key",
+	                EnvironmentValue({AWSEnvironmentCredentialsProvider::SECRET_KEY_ENV_VAR}));
+	options.Varchar("s3_session_token", "S3 Session Token",
+	                EnvironmentValue({AWSEnvironmentCredentialsProvider::SESSION_TOKEN_ENV_VAR}));
+	options.Varchar("s3_endpoint", "S3 Endpoint",
+	                EnvironmentValue({AWSEnvironmentCredentialsProvider::DUCKDB_ENDPOINT_ENV_VAR}));
+	options.Varchar("s3_url_style", "S3 URL style",
+	                EnvironmentValue({AWSEnvironmentCredentialsProvider::DUCKDB_URL_STYLE_ENV_VAR})
+	                    ? EnvironmentValue({AWSEnvironmentCredentialsProvider::DUCKDB_URL_STYLE_ENV_VAR})
+	                    : "vhost",
+	                SetS3URLStyle);
+	options.Boolean("s3_use_ssl", "S3 use SSL",
+	                EnvironmentBoolean(AWSEnvironmentCredentialsProvider::DUCKDB_USE_SSL_ENV_VAR, true));
+	options.Boolean("s3_use_global_endpoint",
+	                "Address S3 buckets of unknown region through s3.amazonaws.com, which routes to their "
+	                "region and reports a wrong region in a way a browser can read",
+	                S3AuthConfig::USE_GLOBAL_ENDPOINT_DEFAULT);
+	options.Varchar("s3_kms_key_id", "S3 KMS Key ID",
+	                EnvironmentValue({AWSEnvironmentCredentialsProvider::DUCKDB_KMS_KEY_ID_ENV_VAR}));
+	options.Boolean("s3_url_compatibility_mode", "Disable Globs and Query Parameters on S3 URLs", false);
+	options.Boolean("s3_requester_pays", "S3 use requester pays mode",
+	                EnvironmentBoolean(AWSEnvironmentCredentialsProvider::DUCKDB_REQUESTER_PAYS_ENV_VAR, false));
+	options.Varchar("gcs_user_project", "GCS billing project for Requester Pays");
+	options.VarcharList("s3_url_scheme_aliases",
+	                    "Additional URL schemes routed to the S3-compatible filesystem (e.g. ['oss', 'cos']). "
+	                    "Can only be set globally; secrets for aliased schemes need an explicit SCOPE.",
+	                    SetURLSchemeAliases, cxx::SettingScope::GLOBAL);
+	options.Boolean("s3_allow_recursive_globbing",
+	                "Whether globs on S3-like storage are optimized with recursive strategy (alternative is listing)",
+	                true);
+	options.UBigInt("s3_list_concurrency",
+	                "Maximum number of concurrent LIST requests issued while expanding an S3 glob. The window is also "
+	                "bounded by async_threads + 1 and shrinks automatically when the server throttles.",
+	                S3Settings::DEFAULT_LIST_CONCURRENCY, ValidateListConcurrency);
+	options.Varchar("s3_uploader_max_filesize", "Maximum size of an S3 upload", "80GB");
+	options.UBigInt("s3_uploader_max_parts_per_file", "Maximum number of parts in an S3 multipart upload", 10000);
+	options.Boolean("s3_version_id_pinning", "Pin S3 reads to a specific object version for consistency", false);
+	options.Boolean("merge_http_secret_into_s3_request", "Merges HTTP secret parameters into S3 requests", true);
+	options.Boolean("httpfs_enable_credential_refresh", "Enable credential refresh for HTTPFS S3 secrets", true);
+	options.Boolean("enable_global_s3_configuration", "Automatically fetch AWS credentials from environment variables.",
+	                true);
+}
+
+bool S3Settings::URLParametersEnabled(optional_ptr<FileOpener>) {
+	return url_parameters_state.load() == static_cast<uint8_t>(URLParametersState::ENABLED);
 }
 
 string S3Settings::LegacyURLBehaviorHint() {
@@ -337,7 +361,7 @@ string S3Settings::LegacyURLBehaviorHint() {
 	    "If this workflow requires legacy behavior, opt in with SET %s = true. "
 	    "URL compatibility mode must also be disabled to interpret URL parameters. "
 	    "The setting cannot be re-enabled in this database instance after it has been explicitly set to false.",
-	    S3URLParametersOption::NAME);
+	    URL_PARAMETERS_OPTION);
 }
 
 } // namespace duckdb

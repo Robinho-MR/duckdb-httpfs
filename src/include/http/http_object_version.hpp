@@ -1,6 +1,6 @@
 #pragma once
 
-#include "duckdb/common/common.hpp"
+#include "compat/compat.hpp"
 
 namespace duckdb {
 

@@ -1,20 +1,12 @@
 #pragma once
 
-#include "duckdb/common/array.hpp"
-#include "duckdb/common/common.hpp"
-#include "duckdb/common/optional.hpp"
-#include "duckdb/common/optional_idx.hpp"
-#include "duckdb/common/unordered_map.hpp"
+#include "compat/compat.hpp"
+
 #include "http/http_object_version.hpp"
 
 namespace duckdb {
 
-class CreateSecretFunction;
-struct DBConfig;
-class KeyValueSecret;
 class NormalizedS3Endpoint;
-class Value;
-struct CreateSecretInput;
 class S3AuthParams;
 class S3KeyValueReader;
 struct HTTPHeaders;
@@ -60,9 +52,11 @@ struct S3UrlScheme {
 	static S3ProviderMatch MatchRoutedUrl(const string &url);
 
 	//! Validate and normalize bare URL scheme aliases
-	static Value NormalizeAliases(const Value &aliases);
+	static vector<string> NormalizeAliases(const vector<string> &aliases);
 	//! The configured aliases as '<scheme>://' prefixes
-	static vector<string> GetAliasPrefixes(const DBConfig &config);
+	static vector<string> GetAliasPrefixes(optional_ptr<FileOpener> opener);
+	//! The aliases as of the last time they were read or set; for places without a context
+	static vector<string> GetCachedAliasPrefixes();
 };
 
 struct S3SecretConfig {
@@ -75,7 +69,8 @@ struct S3SecretConfig {
 	static const array<const char *, 14> &CredentialMaterialKeys();
 
 	static vector<string> DefaultSecretScope(const string &secret_type);
-	static void SetSecretNamedParameters(const string &secret_type, CreateSecretFunction &function);
+	//! The named parameters of the secret type, beyond the ones all S3 types share, with their types
+	static vector<std::pair<string, string>> ExtraNamedParameters(const string &secret_type);
 	static void ApplySecretDefaults(const CreateSecretInput &input, KeyValueSecret &secret);
 	static bool TryApplySecretOption(const CreateSecretInput &input, const string &name, const Value &value,
 	                                 KeyValueSecret &secret);

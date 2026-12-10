@@ -1,11 +1,9 @@
 #pragma once
 
-#include "duckdb/common/helper.hpp"
-#include "duckdb/main/http/http_transport_manager.hpp"
-#include "duckdb/main/http/http_util.hpp"
-#include "duckdb/common/mutex.hpp"
-#include "duckdb/common/shared_ptr.hpp"
+#include "compat/compat.hpp"
+
 #include "http/httpfs_client.hpp"
+#include "http/core/http_util.hpp"
 
 namespace duckdb {
 
@@ -73,8 +71,6 @@ struct HTTPRequestSnapshotPublication {
 class HTTPRequestSession {
 public:
 	explicit HTTPRequestSession(shared_ptr<const HTTPRequestSnapshot> snapshot_p);
-	HTTPRequestSession(HTTPTransportManager::Session transport_session_p,
-	                   shared_ptr<const HTTPRequestSnapshot> snapshot_p);
 
 public:
 	static shared_ptr<HTTPRequestSession> Create(optional_ptr<FileOpener> opener, optional_ptr<FileOpenerInfo> info);
@@ -87,9 +83,16 @@ public:
 	void InvalidateConnections() noexcept;
 
 private:
+	unique_ptr<HTTPClient> TakeIdleClient(const BaseRequest &request) DUCKDB_EXCLUDES(client_lock);
+	void ReturnClient(unique_ptr<HTTPClient> client) DUCKDB_EXCLUDES(client_lock);
+
+private:
 	mutable annotated_mutex lock;
 	shared_ptr<const HTTPRequestSnapshot> current_snapshot DUCKDB_GUARDED_BY(lock);
-	unique_ptr<HTTPTransportManager::Session> transport_session;
+	//! Clients that finished a request and can serve the next one to the same origin
+	mutex client_lock;
+	vector<unique_ptr<HTTPClient>> idle_clients DUCKDB_GUARDED_BY(client_lock);
+	static constexpr idx_t MAX_IDLE_CLIENTS = 16;
 };
 
 } // namespace duckdb

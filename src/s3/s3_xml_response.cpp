@@ -1,7 +1,7 @@
+#include "compat/compat.hpp"
 #include "s3/s3_xml_response.hpp"
 
-#include "duckdb/common/pair.hpp"
-#include "utf8proc_wrapper.hpp"
+#include "compat/utf8.hpp"
 
 #include <algorithm>
 #include <cctype>

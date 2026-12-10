@@ -1,7 +1,7 @@
 #pragma once
 
-#include "duckdb/common/optional_idx.hpp"
-#include "duckdb/main/http/http_transport_config.hpp"
+#include "compat/compat.hpp"
+#include "http/core/http_transport_config.hpp"
 
 namespace duckdb {
 

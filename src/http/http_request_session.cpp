@@ -1,7 +1,6 @@
+#include "compat/compat.hpp"
 #include "http/http_request_session.hpp"
 
-#include "duckdb/common/file_opener.hpp"
-#include "duckdb/main/config.hpp"
 #include "http/http_state.hpp"
 
 namespace duckdb {
@@ -40,21 +39,8 @@ HTTPRequestSession::HTTPRequestSession(shared_ptr<const HTTPRequestSnapshot> sna
 	D_ASSERT(current_snapshot);
 }
 
-HTTPRequestSession::HTTPRequestSession(HTTPTransportManager::Session transport_session_p,
-                                       shared_ptr<const HTTPRequestSnapshot> snapshot_p)
-    : current_snapshot(std::move(snapshot_p)),
-      transport_session(make_uniq<HTTPTransportManager::Session>(std::move(transport_session_p))) {
-	D_ASSERT(current_snapshot);
-}
-
 shared_ptr<HTTPRequestSession> HTTPRequestSession::Create(optional_ptr<FileOpener> opener,
                                                           optional_ptr<FileOpenerInfo> info) {
-	auto database = FileOpener::TryGetDatabase(opener);
-	if (database) {
-		auto transport_session = DBConfig::GetConfig(*database).GetHTTPTransportManager().CreateSession(opener, info);
-		auto snapshot = make_shared_ptr<HTTPRequestSnapshot>(transport_session.Parameters().Cast<HTTPFSParams>());
-		return make_shared_ptr<HTTPRequestSession>(std::move(transport_session), std::move(snapshot));
-	}
 	auto &http_util = HTTPFSUtil::GetHTTPUtil(opener);
 	auto params = http_util.InitializeParameters(opener, info);
 	auto snapshot = make_shared_ptr<HTTPRequestSnapshot>(params->Cast<HTTPFSParams>());
@@ -77,17 +63,39 @@ HTTPRequestSnapshotPublication HTTPRequestSession::TryPublish(const shared_ptr<c
 	return {{current_snapshot}, true};
 }
 
-unique_ptr<HTTPResponse> HTTPRequestSession::Request(BaseRequest &request) {
-	if (transport_session) {
-		return transport_session->Request(request);
+unique_ptr<HTTPClient> HTTPRequestSession::TakeIdleClient(const BaseRequest &request) {
+	lock_guard<mutex> guard(client_lock);
+	for (idx_t i = 0; i < idle_clients.size(); i++) {
+		auto &client = idle_clients[i];
+		if (client->GetBaseUrl() == request.proto_host_port && client->CanReuse(request.params)) {
+			auto result = std::move(client);
+			idle_clients.erase(idle_clients.begin() + static_cast<int64_t>(i));
+			return result;
+		}
 	}
-	return request.params.http_util.Request(request);
+	return nullptr;
+}
+
+void HTTPRequestSession::ReturnClient(unique_ptr<HTTPClient> client) {
+	lock_guard<mutex> guard(client_lock);
+	if (idle_clients.size() < MAX_IDLE_CLIENTS) {
+		idle_clients.push_back(std::move(client));
+	}
+}
+
+unique_ptr<HTTPResponse> HTTPRequestSession::Request(BaseRequest &request) {
+	auto client = TakeIdleClient(request);
+	auto response = request.params.http_util.Request(request, client);
+	if (client && response && !response->HasRequestError() &&
+	    request.params.http_util.GetTransportReusePolicy() != HTTPTransportReusePolicy::EPHEMERAL) {
+		ReturnClient(std::move(client));
+	}
+	return response;
 }
 
 void HTTPRequestSession::InvalidateConnections() noexcept {
-	if (transport_session) {
-		transport_session->Invalidate();
-	}
+	lock_guard<mutex> guard(client_lock);
+	idle_clients.clear();
 }
 
 } // namespace duckdb

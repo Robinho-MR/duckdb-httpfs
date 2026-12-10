@@ -1,11 +1,8 @@
+#include "compat/compat.hpp"
 #include "s3/s3_auth.hpp"
 
 #include "s3/s3_url.hpp"
 #include "s3/s3_settings.hpp"
-
-#include "duckdb/common/crypto/md5.hpp"
-#include "duckdb/common/string_util.hpp"
-#include "duckdb/common/types/blob.hpp"
 
 #include <cstdlib>
 
@@ -18,11 +15,12 @@ S3SSECustomerKey::S3SSECustomerKey(string key_p, string key_md5_p)
 S3SSECustomerKey S3SSECustomerKey::Create(const string &key) {
 	string decoded_key;
 	try {
-		decoded_key = Blob::FromBase64(key);
+		decoded_key = Base64::Decode(key);
 	} catch (std::exception &) {
 		throw InvalidInputException("SSE_C_KEY must be a valid base64-encoded 256-bit key");
 	}
-	if (decoded_key.size() != 32 || Blob::ToBase64(decoded_key) != key) {
+	if (decoded_key.size() != 32 ||
+	    Base64::Encode(const_data_ptr_cast(decoded_key.data()), decoded_key.size()) != key) {
 		throw InvalidInputException("SSE_C_KEY must be a valid base64-encoded 256-bit key");
 	}
 
@@ -30,38 +28,11 @@ S3SSECustomerKey S3SSECustomerKey::Create(const string &key) {
 	md5_context.Add(decoded_key);
 	data_t md5_hash[MD5Context::MD5_HASH_LENGTH_BINARY];
 	md5_context.Finish(md5_hash);
-	string_t md5_blob(const_char_ptr_cast(md5_hash), MD5Context::MD5_HASH_LENGTH_BINARY);
-	return S3SSECustomerKey(key, Blob::ToBase64(md5_blob));
+	return S3SSECustomerKey(key, Base64::Encode(md5_hash, MD5Context::MD5_HASH_LENGTH_BINARY));
 }
 
 bool S3SSECustomerKey::operator==(const S3SSECustomerKey &other) const {
 	return key == other.key && key_md5 == other.key_md5;
-}
-
-void AWSEnvironmentCredentialsProvider::SetExtensionOptionValue(const Identifier &key, const char *env_var_name) {
-	const auto env_value = std::getenv(env_var_name);
-	if (env_value) {
-		if (StringUtil::Lower(env_value) == "false") {
-			this->config.SetOption(key, Value(false));
-		} else if (StringUtil::Lower(env_value) == "true") {
-			this->config.SetOption(key, Value(true));
-		} else {
-			this->config.SetOption(key, Value(env_value));
-		}
-	}
-}
-
-void AWSEnvironmentCredentialsProvider::SetAll() {
-	this->SetExtensionOptionValue("s3_region", DEFAULT_REGION_ENV_VAR);
-	this->SetExtensionOptionValue("s3_region", REGION_ENV_VAR);
-	this->SetExtensionOptionValue("s3_access_key_id", ACCESS_KEY_ENV_VAR);
-	this->SetExtensionOptionValue("s3_secret_access_key", SECRET_KEY_ENV_VAR);
-	this->SetExtensionOptionValue("s3_session_token", SESSION_TOKEN_ENV_VAR);
-	this->SetExtensionOptionValue("s3_endpoint", DUCKDB_ENDPOINT_ENV_VAR);
-	this->SetExtensionOptionValue("s3_use_ssl", DUCKDB_USE_SSL_ENV_VAR);
-	this->SetExtensionOptionValue("s3_kms_key_id", DUCKDB_KMS_KEY_ID_ENV_VAR);
-	this->SetExtensionOptionValue("s3_requester_pays", DUCKDB_REQUESTER_PAYS_ENV_VAR);
-	this->SetExtensionOptionValue("s3_url_style", DUCKDB_URL_STYLE_ENV_VAR);
 }
 
 S3AuthParams::S3AuthParams() = default;

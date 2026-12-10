@@ -1,17 +1,15 @@
+#include "compat/compat.hpp"
 #include "hffs.hpp"
-
-#include "duckdb/common/exception/http_exception.hpp"
-#include "duckdb/common/file_opener.hpp"
-#include "duckdb/common/path.hpp"
-#include "duckdb/main/secret/secret_manager.hpp"
-#include "duckdb/function/scalar/string_common.hpp"
 
 #include <string>
 
 namespace duckdb {
 
 static string JoinHFPath(const string &base, const string &path) {
-	return Path::FromString(base).Join(path).ToString();
+	if (base.empty() || base.back() == '/') {
+		return base + path;
+	}
+	return base + "/" + path;
 }
 
 HuggingFaceFileSystem::~HuggingFaceFileSystem() = default;
@@ -89,7 +87,7 @@ static bool Match(vector<string>::const_iterator key, vector<string>::const_iter
 			}
 			return false;
 		}
-		if (!Glob(key->data(), key->length(), pattern->data(), pattern->length())) {
+		if (!GlobMatch(key->data(), key->length(), pattern->data(), pattern->length())) {
 			return false;
 		}
 		key++;
@@ -306,14 +304,11 @@ unique_ptr<HTTPFileHandle> HuggingFaceFileSystem::CreateHandle(const OpenFileInf
 void HuggingFaceFileSystem::SetParams(HTTPFSParams &params, const string &path, optional_ptr<FileOpener> opener) {
 	// the file access settings apply to the hf path, not to the HTTP url it is sent to
 	params.access_path = path;
-	auto secret_manager = FileOpener::TryGetSecretManager(opener);
-	auto transaction = FileOpener::TryGetCatalogTransaction(opener);
-	if (secret_manager && transaction) {
-		auto secret_match = secret_manager->LookupSecret(*transaction, path, "huggingface");
-
-		if (secret_match.HasMatch()) {
-			const auto &kv_secret = secret_match.secret_entry->secret->Cast<KeyValueSecret>();
-			params.bearer_token = kv_secret.TryGetValue("token", true).ToString();
+	if (opener) {
+		auto secret_match = opener->context.LookupSecret(path, "huggingface");
+		auto token = secret_match ? secret_match->GetValue("token") : std::nullopt;
+		if (token) {
+			params.bearer_token = Value::FromCxx(*token).ToString();
 		}
 	}
 }

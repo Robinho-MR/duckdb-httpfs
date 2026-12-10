@@ -1,5 +1,7 @@
 #pragma once
 
+#include "compat/compat.hpp"
+
 #include "http/httpfs.hpp"
 
 namespace duckdb {
