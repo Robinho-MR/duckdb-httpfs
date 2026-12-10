@@ -57,11 +57,28 @@ struct FileSystemLogType {
 	static string ConstructLogMessage(const string &fs, const string &path, const string &op);
 };
 
-//! Logging of file operations is left to the engine
-#define DUCKDB_LOG_FILE_SYSTEM_OPEN(...)  ((void)0)
-#define DUCKDB_LOG_FILE_SYSTEM_READ(...)  ((void)0)
-#define DUCKDB_LOG_FILE_SYSTEM_WRITE(...) ((void)0)
-#define DUCKDB_LOG_FILE_SYSTEM_CLOSE(...) ((void)0)
+//! Records an operation on a file, as the FileSystem log type
+template <class HANDLE>
+void LogFileSystemOperation(const HANDLE &handle, const char *op) {
+	if (handle.logger && handle.logger->ShouldLog(FileSystemLogType::NAME, FileSystemLogType::LEVEL)) {
+		handle.logger->WriteLog(FileSystemLogType::NAME, FileSystemLogType::LEVEL,
+		                        FileSystemLogType::ConstructLogMessage(handle.file_system.GetName(), handle.path, op));
+	}
+}
+
+template <class HANDLE>
+void LogFileSystemOperation(const HANDLE &handle, const char *op, int64_t bytes, idx_t pos) {
+	if (handle.logger && handle.logger->ShouldLog(FileSystemLogType::NAME, FileSystemLogType::LEVEL)) {
+		handle.logger->WriteLog(
+		    FileSystemLogType::NAME, FileSystemLogType::LEVEL,
+		    FileSystemLogType::ConstructLogMessage(handle.file_system.GetName(), handle.path, op, bytes, pos));
+	}
+}
+
+#define DUCKDB_LOG_FILE_SYSTEM_OPEN(handle)              duckdb::LogFileSystemOperation(handle, "OPEN")
+#define DUCKDB_LOG_FILE_SYSTEM_READ(handle, bytes, pos)  duckdb::LogFileSystemOperation(handle, "READ", bytes, pos)
+#define DUCKDB_LOG_FILE_SYSTEM_WRITE(handle, bytes, pos) duckdb::LogFileSystemOperation(handle, "WRITE", bytes, pos)
+#define DUCKDB_LOG_FILE_SYSTEM_CLOSE(handle)             duckdb::LogFileSystemOperation(handle, "CLOSE")
 
 //! Base of the log types of the extension
 class LogType {

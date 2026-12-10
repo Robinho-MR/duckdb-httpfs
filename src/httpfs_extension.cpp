@@ -2,23 +2,30 @@
 
 #include "compat/compat.hpp"
 #include "create_secret_functions.hpp"
+#include "crypto_provider.hpp"
 #include "http/http_settings.hpp"
 #include "httpfs_vfs.hpp"
 #include "s3/s3_settings.hpp"
 
 DUCKDB_CPP_EXTENSION_ENTRYPOINT(duckdb::cxx::Extension &extension, duckdb::cxx::Context &context) {
-	// loading an extension that a restarted database already loaded must not register everything twice
-	if (context.GetConfig().TryGetOption("http_timeout")) {
-		return;
-	}
 	auto &factory = context.GetFactory();
 
-	duckdb::HTTPSettings::Register(extension, factory);
-	duckdb::S3Settings::Register(extension, factory);
+	// the options of a restarted database outlive the extension that registered them
+	if (!context.GetConfig().TryGetOption("http_timeout")) {
+		duckdb::HTTPSettings::Register(extension, factory);
+		duckdb::S3Settings::Register(extension, factory);
+	}
 
 	duckdb::CreateS3SecretFunctions::Register(extension, factory);
 	duckdb::CreateBearerTokenFunctions::Register(extension, factory);
 
 	// the callbacks of a file system keep it alive for as long as the database
 	duckdb::RegisterFileSystems(extension);
+
+	// encryption needs a provider DuckDB considers secure, which the built-in one is not
+	try {
+		extension.RegisterCryptoProvider(factory, duckdb::CreateOpenSSLCryptoProvider());
+	} catch (std::exception &) {
+		// the database already has a crypto provider, which keeps being used
+	}
 }
