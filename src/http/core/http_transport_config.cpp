@@ -4,6 +4,7 @@
 #include "http/core/http_util.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 HTTPTransportConfig::HTTPTransportConfig(const HTTPParams &params)
     : override_verify_ssl(params.override_verify_ssl), verify_ssl(!params.override_verify_ssl || params.verify_ssl) {
@@ -48,4 +49,5 @@ hash_t HTTPTransportConfig::Hash() const {
 	return result;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

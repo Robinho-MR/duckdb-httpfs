@@ -11,6 +11,7 @@
 #include <string>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 void RangeRequestNotSupportedException::Throw(const string &display_url) {
 	throw HTTPException(Exception::ConstructMessage("%s error for HTTP GET to '%s'", MESSAGE, display_url));
@@ -1265,4 +1266,5 @@ string HTTPFSUtil::GetName() const {
 	return "HTTPFS";
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

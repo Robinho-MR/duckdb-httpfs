@@ -3,6 +3,7 @@
 #include <ctime>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 bool TryParseHTTPDate(const string &text, timestamp_t &result) {
 	static const char *const MONTHS[] = {"jan", "feb", "mar", "apr", "may", "jun",
@@ -315,4 +316,5 @@ string FormatTimestamp(timestamp_t timestamp, const char *format) {
 	return string(buffer, size);
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -10,6 +10,7 @@
 #include "compat/compat.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 struct HTTPParams;
 
@@ -35,4 +36,5 @@ private:
 	bool verify_ssl = true;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

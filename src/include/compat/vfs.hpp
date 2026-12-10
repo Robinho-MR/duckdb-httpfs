@@ -5,6 +5,7 @@
 #include "compat/file_opener.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 enum class FileCompressionType : uint8_t { AUTO_DETECT = 0, UNCOMPRESSED = 1 };
 
@@ -197,4 +198,5 @@ public:
 	}
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

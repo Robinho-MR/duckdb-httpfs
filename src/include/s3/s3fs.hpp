@@ -13,6 +13,7 @@
 #undef RemoveDirectory
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 class S3FileSystem;
 class S3UploadSession;
@@ -145,4 +146,5 @@ private:
 	S3RequestResult RunS3BulkDeleteRequest(HTTPRequestSession &session, const string &secret_lookup_url,
 	                                       const string &body, idx_t key_count, string &result);
 };
+} // namespace httpfs_stable
 } // namespace duckdb

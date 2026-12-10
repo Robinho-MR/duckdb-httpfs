@@ -4,6 +4,7 @@
 #include <string>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 static string JoinHFPath(const string &base, const string &path) {
 	if (base.empty() || base.back() == '/') {
@@ -424,4 +425,5 @@ string HuggingFaceFileSystem::GetFileUrl(const ParsedHFUrl &url) {
 	return http_url;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

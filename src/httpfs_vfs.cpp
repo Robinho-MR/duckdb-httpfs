@@ -4,6 +4,7 @@
 #include "s3/s3fs.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 namespace {
 
@@ -287,4 +288,5 @@ void RegisterFileSystems(cxx::Extension &extension) {
 	                   {"s3://", "s3a://", "s3n://", "gcs://", "gs://", "r2://"}, true, true);
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

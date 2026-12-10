@@ -5,6 +5,7 @@
 #include <ostream>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 //! Owned bytes
 class AllocatedData {
@@ -90,4 +91,5 @@ private:
 	shared_ptr<T> value;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

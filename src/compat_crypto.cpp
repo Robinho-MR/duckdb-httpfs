@@ -4,6 +4,7 @@
 #include <openssl/hmac.h>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 void sha256(EncryptionUtil &, const_data_ptr_t in, idx_t in_len, hash_bytes &out) {
 	unsigned int out_len = 0;
@@ -67,4 +68,5 @@ string Base64::Decode(const string &text) {
 	return result;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

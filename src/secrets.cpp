@@ -1,6 +1,7 @@
 #include "compat/secrets.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 Value Value::FromCxx(const cxx::Value &value) {
 	Value result;
@@ -143,4 +144,5 @@ SettingLookupResult KeyValueSecretReader::TryGetSecretKeyOrSetting(const string 
 	return SettingLookupResult(option->scope == cxx::SettingScope::GLOBAL ? SettingScope::GLOBAL : SettingScope::LOCAL);
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

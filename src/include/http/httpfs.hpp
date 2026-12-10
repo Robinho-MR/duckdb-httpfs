@@ -10,6 +10,7 @@
 #include <functional>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 enum class HTTPReadConditionType : uint8_t { NONE, ETAG, GCS_GENERATION_MATCH };
 
@@ -270,4 +271,5 @@ private:
 	unique_ptr<HTTPMetadataCache> global_metadata_cache DUCKDB_GUARDED_BY(global_cache_lock);
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

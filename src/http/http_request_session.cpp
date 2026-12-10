@@ -4,6 +4,7 @@
 #include "http/http_state.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 static HTTPFSParams FinalizeSnapshotParams(const HTTPFSParams &params) {
 	auto result = params;
@@ -98,4 +99,5 @@ void HTTPRequestSession::InvalidateConnections() noexcept {
 	idle_clients.clear();
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

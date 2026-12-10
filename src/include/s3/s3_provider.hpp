@@ -5,6 +5,7 @@
 #include "http/http_object_version.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 class NormalizedS3Endpoint;
 class S3AuthParams;
@@ -123,4 +124,5 @@ private:
 	S3CompatibilityProfile profile;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -10,6 +10,7 @@
 #include <algorithm>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 S3RefreshableHTTPParams::S3RefreshableHTTPParams(const HTTPFSParams &params) {
 	http_proxy = params.http_proxy;
@@ -1147,4 +1148,5 @@ shared_ptr<HTTPRequestSession> S3RequestExecutor::CreateSession(optional_ptr<Fil
 	return request_session;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

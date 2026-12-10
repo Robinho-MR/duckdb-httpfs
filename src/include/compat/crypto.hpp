@@ -4,6 +4,7 @@
 #include "compat/string_util.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 //! The hashes the S3 request signing needs, backed by OpenSSL
 typedef unsigned char hash_bytes[32];
@@ -40,4 +41,5 @@ struct Base64 {
 	static string Decode(const string &text);
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

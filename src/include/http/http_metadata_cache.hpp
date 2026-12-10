@@ -7,6 +7,7 @@
 #include <string>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 struct HTTPMetadataCacheEntry {
 	idx_t length;
@@ -77,4 +78,5 @@ private:
 	mutable unordered_map<string, HTTPMetadataCacheEntry> map DUCKDB_GUARDED_BY(lock);
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -3,6 +3,7 @@
 #include "compat/compat.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 struct CreateS3SecretFunctions {
 public:
@@ -31,4 +32,5 @@ public:
 	static constexpr const char *HUGGINGFACE_TYPE = "huggingface";
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

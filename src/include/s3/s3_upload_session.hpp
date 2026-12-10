@@ -7,6 +7,7 @@
 #include <condition_variable>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 class HTTPRequestSession;
 class HTTPException;
@@ -180,4 +181,5 @@ private:
 	CleanupState cleanup_state DUCKDB_GUARDED_BY(state_lock) = CleanupState::NONE;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

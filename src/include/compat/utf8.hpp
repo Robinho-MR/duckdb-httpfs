@@ -3,6 +3,7 @@
 #include "compat/common.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 //! The UTF-8 operations the XML parser needs
 struct Utf8Proc {
@@ -88,4 +89,5 @@ struct Utf8Proc {
 	}
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

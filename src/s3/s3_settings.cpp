@@ -5,6 +5,7 @@
 #include "s3/s3_auth.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 namespace {
 
@@ -13,7 +14,7 @@ enum class URLParametersState : uint8_t { DEFAULT, ENABLED, DISABLED };
 std::atomic<uint8_t> url_parameters_state {static_cast<uint8_t>(URLParametersState::DEFAULT)};
 
 constexpr const char *URL_PARAMETERS_OPTION = "s3_enable_deprecated_url_parameters";
-constexpr uint64_t BLOCK_SIZE = 262144 + 8;
+constexpr uint64_t BLOCK_SIZE = 262144;
 
 //! Parses a memory size such as "80GB" or "512MiB" to bytes
 idx_t ParseMemoryLimit(const string &input) {
@@ -364,4 +365,5 @@ string S3Settings::LegacyURLBehaviorHint() {
 	    URL_PARAMETERS_OPTION);
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

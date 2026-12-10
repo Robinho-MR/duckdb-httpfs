@@ -9,6 +9,7 @@
 #include <cstring>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 namespace {
 
@@ -682,4 +683,5 @@ bool S3UploadSession::Abort() {
 	return true;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

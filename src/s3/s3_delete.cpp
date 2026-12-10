@@ -8,6 +8,7 @@
 #include <functional>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 static void CombineDeleteHash(hash_t &result, hash_t value) {
 	result ^= value + 0x9e3779b97f4a7c15ULL + (result << 6) + (result >> 2);
@@ -370,4 +371,5 @@ void S3FileSystem::RemoveDirectory(const string &path, optional_ptr<FileOpener> 
 	RemoveFiles(files_to_remove, opener, options);
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

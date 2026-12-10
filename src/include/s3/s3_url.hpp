@@ -6,6 +6,7 @@
 #include "http/http_object_version.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 class ParsedS3Url {
 	friend struct S3Url;
@@ -64,4 +65,5 @@ private:
 	static void ReadQueryParams(const string &url_query_param, S3AuthConfig &config);
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -6,6 +6,7 @@
 #include "s3/s3_url.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 S3FileHandle::UploadClaim::UploadClaim(S3FileHandle &handle_p, optional_ptr<S3UploadSession> session_p)
     : handle(handle_p), session(session_p) {
@@ -300,4 +301,5 @@ string S3FileSystem::GetName() const {
 	return "S3FileSystem";
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

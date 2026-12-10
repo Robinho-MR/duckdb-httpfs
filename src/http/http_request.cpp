@@ -2,6 +2,7 @@
 #include "http/httpfs.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 static string StripETagQuotes(const string &etag) {
 	if (etag.size() >= 2 && etag.front() == '"' && etag.back() == '"') {
@@ -405,4 +406,5 @@ HTTPRequestResult HTTPFileSystem::GetRangeRequest(FileHandle &handle, string url
 	return {std::move(result), std::move(captured), std::move(target.display_url)};
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

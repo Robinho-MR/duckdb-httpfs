@@ -15,6 +15,7 @@
 #include <functional>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 class Logger;
 class HTTPUtil;
 class HTTPRetryBudget;
@@ -486,4 +487,8 @@ public:
 	RunRequestWithRetry(const std::function<unique_ptr<HTTPResponse>(void)> &on_request, BaseRequest &request,
 	                    const std::function<void(void)> &retry_cb);
 };
+//! The name the HTTP log gives a status code, e.g. OK_200
+string HTTPStatusToLogString(HTTPStatusCode status);
+
+} // namespace httpfs_stable
 } // namespace duckdb

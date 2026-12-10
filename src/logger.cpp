@@ -2,6 +2,7 @@
 #include "compat/file_opener.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 static LogLevel ParseLevel(const string &text) {
 	auto level = StringUtil::Upper(text);
@@ -34,6 +35,38 @@ static set<string> ParseTypes(const string &text) {
 	return result;
 }
 
+namespace {
+
+//! Hands the entries threads without a client recorded to the engine when the query of the client ends
+class LogFlushState : public cxx::ContextState {
+public:
+	//! Kept until the query ends: the files of a query are closed before it ends, with entries still unwritten
+	void Add(const shared_ptr<Logger> &logger) {
+		lock_guard<mutex> guard(lock);
+		loggers.push_back(logger);
+	}
+
+	void OnQueryEnd(cxx::Context &context, std::optional<std::string_view>) override {
+		vector<shared_ptr<Logger>> pending;
+		{
+			lock_guard<mutex> guard(lock);
+			pending.swap(loggers);
+		}
+		for (auto &logger : pending) {
+			try {
+				logger->Flush(context);
+			} catch (...) { // NOLINT: nothing to do about a log that cannot be written
+			}
+		}
+	}
+
+private:
+	mutex lock;
+	vector<shared_ptr<Logger>> loggers;
+};
+
+} // namespace
+
 shared_ptr<Logger> Logger::Create(cxx::Context &context) {
 	auto result = make_shared_ptr<Logger>();
 	bool enabled = false;
@@ -50,6 +83,11 @@ shared_ptr<Logger> Logger::Create(cxx::Context &context) {
 	types.clear();
 	if (FileOpener::TryGetSetting(context, "disabled_log_types", types)) {
 		result->disabled_types = ParseTypes(types);
+	}
+	if (result->enabled) {
+		auto &state = context.GetOrCreateState<LogFlushState>("httpfs_log_flush",
+		                                                      [](cxx::Context &) { return new LogFlushState(); });
+		state.Add(result);
 	}
 	return result;
 }
@@ -120,4 +158,5 @@ string FileSystemLogType::ConstructLogMessage(const string &fs, const string &pa
 	return StringUtil::Format("{\"fs\":\"%s\",\"path\":\"%s\",\"op\":\"%s\"}", fs, JSONEscape(path), op);
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -7,6 +7,7 @@
 #include <cstdlib>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 S3SSECustomerKey::S3SSECustomerKey(string key_p, string key_md5_p)
     : key(std::move(key_p)), key_md5(std::move(key_md5_p)) {
@@ -307,4 +308,5 @@ S3KeyValueReader::S3KeyValueReader(const KeyValueSecretReader &_reader) : reader
 	    !use_env_vars_for_secret_info_setting.IsNull() && use_env_vars_for_secret_info_setting.GetValue<bool>();
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

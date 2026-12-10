@@ -4,6 +4,7 @@
 #include "s3/s3fs.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 //! Reads what the statement gave to the secret function
 static CreateSecretInput ReadCreateInput(cxx::SecretFunction::CreateInput &create_input) {
@@ -317,4 +318,5 @@ void CreateBearerTokenFunctions::CreateHuggingFaceSecretFromCredentialChain(
 	CreateBearerSecret(create_input, token);
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

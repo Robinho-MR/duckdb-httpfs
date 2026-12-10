@@ -11,6 +11,7 @@
 #endif
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 HTTPRetryDecision HTTPRetryDecision::Finish() {
 	return HTTPRetryDecision(Type::FINISH);
@@ -370,4 +371,5 @@ bool HTTPRetryBudget::ConsumeAndWait(const HTTPRetryDecision &decision) {
 	return true;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

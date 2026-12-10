@@ -6,6 +6,7 @@
 #include "s3/s3_provider.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 enum class S3EndpointMode : uint8_t { AUTOMATIC, EXPLICIT };
 
@@ -224,4 +225,5 @@ public:
 	static constexpr const char *DUCKDB_URL_STYLE_ENV_VAR = "DUCKDB_S3_URL_STYLE";
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -3,6 +3,7 @@
 #include "compat/common.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 //! Declares the options of the extension, with the values they have until they are set
 class OptionRegistrar {
@@ -76,4 +77,5 @@ private:
 	cxx::Factory &factory;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

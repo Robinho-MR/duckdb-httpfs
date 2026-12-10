@@ -1,7 +1,9 @@
 #include "compat/compat.hpp"
 #include "http/httpfs_client.hpp"
+#include "compat/state.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 // we statically compile in the TLS library, which means the cert file location of the build machine is the
 // place it would look. But not every distro has this file in the same location, so we search a
@@ -39,9 +41,17 @@ static shared_ptr<const string> ReadCertificateBundle(cxx::FileSystem &fs, const
 	return bundle;
 }
 
+//! The bundles a connection has read
+struct CertificateCache : public SharedState {
+	mutex lock;
+	unordered_map<string, shared_ptr<const string>> bundles;
+};
+
 shared_ptr<const string> HTTPFSUtil::ResolveCertificateBundle(cxx::Context &context, const string &ca_cert_file) {
-	static mutex certificate_lock;
-	static unordered_map<string, shared_ptr<const string>> certificate_bundles;
+	auto cache = SharedContextState<CertificateCache>::Get(context, "httpfs_certificates",
+	                                                       [] { return make_shared_ptr<CertificateCache>(); });
+	auto &certificate_lock = cache->lock;
+	auto &certificate_bundles = cache->bundles;
 	{
 		lock_guard<mutex> guard(certificate_lock);
 		auto entry = certificate_bundles.find(ca_cert_file);
@@ -81,4 +91,5 @@ shared_ptr<const string> HTTPFSUtil::ResolveCertificateBundle(cxx::Context &cont
 	return bundle;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -6,6 +6,7 @@
 #include "http/core/http_util.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 class HTTPRequestSession;
 class HTTPState;
@@ -95,4 +96,5 @@ private:
 	static constexpr idx_t MAX_IDLE_CLIENTS = 16;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

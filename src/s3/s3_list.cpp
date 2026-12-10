@@ -9,6 +9,7 @@
 #include <thread>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 enum class S3GlobMatchMode : uint8_t { PREFIX, COMPLETE };
 
@@ -135,6 +136,8 @@ private:
 	mutable vector<Entry> entries;
 	mutable idx_t prefetched_count = 0;
 	idx_t max_list_concurrency = S3Settings::DEFAULT_LIST_CONCURRENCY;
+	//! The threads the engine runs asynchronous work on, plus the one asking
+	idx_t available_threads = 1;
 	//! Additive-increase/multiplicative-decrease bound on concurrent prefix listings, driven by throttling.
 	mutable idx_t list_window = 0;
 	mutable GlobType glob_type {UNKNOWN};
@@ -148,6 +151,10 @@ S3GlobResult::S3GlobResult(S3FileSystem &fs_p, const string &glob_pattern_p, opt
 		throw InternalException("Cannot S3 Glob without FileOpener");
 	}
 	uint64_t list_concurrency;
+	idx_t async_threads = 0;
+	if (FileOpener::TryGetCurrentSetting(opener, "async_threads", async_threads)) {
+		available_threads = async_threads + 1;
+	}
 	if (FileOpener::TryGetCurrentSetting(opener, "s3_list_concurrency", list_concurrency)) {
 		max_list_concurrency = MaxValue<idx_t>(list_concurrency, 1);
 	}
@@ -243,8 +250,7 @@ vector<S3GlobResult::Entry> S3GlobResult::ConvertPage(const S3ListObjectsV2Resul
 }
 
 idx_t S3GlobResult::GetConcurrency() const {
-	static constexpr idx_t MAX_LIST_THREADS = 16;
-	return MinValue<idx_t>(MAX_LIST_THREADS, max_list_concurrency);
+	return MinValue<idx_t>(available_threads, max_list_concurrency);
 }
 
 void S3GlobResult::AdaptListWindow(const vector<PrefixResult> &results) const {
@@ -597,4 +603,5 @@ void AWSListObjectV2::AppendFileList(const S3ListObjectsV2Result &response, vect
 	}
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

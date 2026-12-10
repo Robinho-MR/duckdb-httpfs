@@ -11,6 +11,7 @@
 #include "compat/compat.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 //! Numeric HTTP status codes; valid values need not have a named enumerator.
 enum class HTTPStatusCode : uint16_t {
@@ -89,4 +90,5 @@ enum class HTTPStatusCode : uint16_t {
 	NetworkAuthenticationRequired_511 = 511,
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

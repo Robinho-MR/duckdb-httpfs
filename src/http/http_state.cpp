@@ -3,6 +3,7 @@
 #include "http/core/http_util.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 static string DrawPadded(const string &str, idx_t width) {
 	if (str.size() > width) {
@@ -263,4 +264,5 @@ void HTTPState::EraseFileState(const string &path) {
 	file_states.erase(path);
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

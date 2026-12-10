@@ -6,6 +6,7 @@
 #include "http/httpfs_transport.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 struct HTTPFSInfoLogType {
 	static string ConstructLogMessage(const string &type, const string &host, const string &payload = "") {
@@ -162,4 +163,5 @@ private:
 	const bool connection_caching_enabled;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

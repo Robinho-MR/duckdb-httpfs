@@ -8,6 +8,7 @@
 #include <cstring>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 namespace {
 
@@ -818,4 +819,5 @@ string S3XMLWriter::WriteCompleteMultipartUploadRequest(const vector<string> &et
 	return result;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

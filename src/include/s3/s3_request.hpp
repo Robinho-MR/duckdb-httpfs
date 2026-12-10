@@ -10,6 +10,7 @@
 #include <unordered_map>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 class HTTPRetryBudget;
 class HTTPRetryDecision;
@@ -227,4 +228,5 @@ private:
 	                                       const S3RequestSpec &spec, HTTPRetryBudget &retry_budget);
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -7,6 +7,7 @@
 #include <algorithm>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 const char *S3Provider::GetVersionParameterName(HTTPObjectVersionType type) {
 	switch (type) {
@@ -505,4 +506,5 @@ bool S3Provider::operator==(const S3Provider &other) const {
 	       profile == other.profile;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

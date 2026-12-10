@@ -8,6 +8,7 @@
 #include "http/httpfs_curl_client.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 static size_t RequestWriteCallback(void *contents, size_t size, size_t nmemb, void *userp) {
 	auto total_size = size * nmemb;
@@ -870,4 +871,5 @@ string HTTPFSCurlUtil::GetName() const {
 	return "HTTPFS-Curl";
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -2,6 +2,7 @@
 #include "compat/logger.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 static const char *const REQUEST_HEADER_ALLOW_LIST[] = {"accept",
                                                         "accept-charset",
@@ -54,8 +55,8 @@ static const char *const RESPONSE_HEADER_ALLOW_LIST[] = {"accept",
                                                          "x-amz-server-side-encryption"};
 
 template <idx_t N>
-static bool IsAllowed(const char *const (&list)[N], const string &header) {
-	for (auto entry : list) {
+static bool IsAllowed(const char *const (&allow_list)[N], const string &header) {
+	for (auto entry : allow_list) {
 		if (StringUtil::CIEquals(entry, header)) {
 			return true;
 		}
@@ -63,34 +64,20 @@ static bool IsAllowed(const char *const (&list)[N], const string &header) {
 	return false;
 }
 
+//! Quotes a string the way the text form of a nested value does, which the engine casts back to the log type
 static string Quote(const string &text) {
 	string result = "\"";
 	for (char c : text) {
-		switch (c) {
-		case '"':
-			result += "\\\"";
-			break;
-		case '\\':
-			result += "\\\\";
-			break;
-		case '\n':
-			result += "\\n";
-			break;
-		case '\r':
-			result += "\\r";
-			break;
-		case '\t':
-			result += "\\t";
-			break;
-		default:
-			result += c;
+		if (c == '"' || c == '\\') {
+			result += '\\';
 		}
+		result += c;
 	}
 	return result + "\"";
 }
 
 template <idx_t N>
-static string HeadersJSON(const HTTPHeaders &headers, const char *const (&allow_list)[N], bool redact) {
+static string HeadersText(const HTTPHeaders &headers, const char *const (&allow_list)[N], bool redact) {
 	string result = "{";
 	case_insensitive_set_t seen;
 	bool first = true;
@@ -99,13 +86,22 @@ static string HeadersJSON(const HTTPHeaders &headers, const char *const (&allow_
 			continue;
 		}
 		if (!first) {
-			result += ",";
+			result += ", ";
 		}
 		first = false;
 		auto allow_value = !redact || IsAllowed(allow_list, header.first);
-		result += Quote(header.first) + ":" + Quote(allow_value ? header.second : HTTPLogType::REDACTED_VALUE);
+		result += Quote(header.first) + "=" + Quote(allow_value ? header.second : HTTPLogType::REDACTED_VALUE);
 	}
 	return result + "}";
+}
+
+static string FractionDigits(int64_t micros) {
+	auto fraction = micros % 1000000;
+	if (fraction < 0) {
+		fraction += 1000000;
+	}
+	auto digits = std::to_string(fraction);
+	return string(6 - digits.size(), '0') + digits;
 }
 
 static string BuildLogURL(const BaseRequest &request, bool redact) {
@@ -155,31 +151,36 @@ static const char *RequestTypeString(RequestType type) {
 
 string HTTPLogType::ConstructLogMessage(BaseRequest &request, optional_ptr<HTTPResponse> response,
                                         bool redact_http_logs) {
-	string result = "{\"request\":{";
-	result += "\"type\":" + Quote(RequestTypeString(request.type));
-	result += ",\"url\":" + Quote(BuildLogURL(request, redact_http_logs));
-	result += ",\"headers\":" + HeadersJSON(request.headers, REQUEST_HEADER_ALLOW_LIST, redact_http_logs);
+	string result = "{\"request\": {";
+	result += "\"type\": " + Quote(RequestTypeString(request.type));
+	result += ", \"url\": " + Quote(BuildLogURL(request, redact_http_logs));
+	result += ", \"start_time\": ";
 	if (request.have_request_timing) {
 		auto start_micros = request.request_system_start.value;
-		result += ",\"start_time\":" + Quote(std::to_string(start_micros));
-		result += ",\"duration_ms\":" + std::to_string(TimePoint::ElapsedMillis(request.request_monotonic_start,
-		                                                                        request.request_monotonic_end));
-		result += ",\"duration_us\":" + std::to_string(TimePoint::ElapsedMicros(request.request_monotonic_start,
-		                                                                        request.request_monotonic_end));
+		result += Quote(FormatTimestamp(request.request_system_start, "%Y-%m-%d %H:%M:%S") + "." +
+		                FractionDigits(start_micros) + "+00");
+		result += ", \"duration_ms\": " + std::to_string(TimePoint::ElapsedMillis(request.request_monotonic_start,
+		                                                                          request.request_monotonic_end));
+		result += ", \"duration_us\": " + std::to_string(TimePoint::ElapsedMicros(request.request_monotonic_start,
+		                                                                          request.request_monotonic_end));
+	} else {
+		result += "NULL, \"duration_ms\": NULL, \"duration_us\": NULL";
 	}
-	if (request.request_body_length) {
-		result += ",\"request_body_length\":" + std::to_string(request.request_body_length);
-	}
-	result += "}";
+	result += ", \"request_body_length\": ";
+	result += request.request_body_length ? std::to_string(request.request_body_length) : "NULL";
+	result += ", \"headers\": " + HeadersText(request.headers, REQUEST_HEADER_ALLOW_LIST, redact_http_logs);
+	result += "}, \"response\": ";
 	if (response) {
-		result += ",\"response\":{";
-		result += "\"status\":" + Quote(std::to_string(static_cast<uint16_t>(response->status)));
-		result += ",\"reason\":" +
+		result += "{\"status\": " + Quote(HTTPStatusToLogString(response->status));
+		result += ", \"reason\": " +
 		          Quote(response->reason.empty() ? response->GetRequestError().ToString() : response->reason);
-		result += ",\"headers\":" + HeadersJSON(response->headers, RESPONSE_HEADER_ALLOW_LIST, redact_http_logs);
+		result += ", \"headers\": " + HeadersText(response->headers, RESPONSE_HEADER_ALLOW_LIST, redact_http_logs);
 		result += "}";
+	} else {
+		result += "NULL";
 	}
 	return result + "}";
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

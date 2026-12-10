@@ -5,6 +5,7 @@
 #include "s3/s3_provider.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 class FileOpener;
 
@@ -40,4 +41,5 @@ struct S3Settings {
 	static string LegacyURLBehaviorHint();
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

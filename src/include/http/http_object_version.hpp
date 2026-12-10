@@ -3,6 +3,7 @@
 #include "compat/compat.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 enum class HTTPObjectVersionType : uint8_t { NONE, S3_VERSION_ID, GCS_GENERATION };
 
@@ -29,4 +30,5 @@ private:
 	string value;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -13,6 +13,7 @@
 #include <functional>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 struct HTTPParams;
 
@@ -237,4 +238,5 @@ private:
 	bool corrections_exhausted = false;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -7,6 +7,10 @@
 #include "s3/s3_settings.hpp"
 
 DUCKDB_CPP_EXTENSION_ENTRYPOINT(duckdb::cxx::Extension &extension, duckdb::cxx::Context &context) {
+	// loading an extension that a restarted database already loaded must not register everything twice
+	if (context.GetConfig().TryGetOption("http_timeout")) {
+		return;
+	}
 	auto &factory = context.GetFactory();
 
 	duckdb::HTTPSettings::Register(extension, factory);

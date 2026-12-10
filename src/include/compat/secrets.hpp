@@ -6,6 +6,7 @@
 #include "compat/string_util.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 using Identifier = string;
 
@@ -181,4 +182,5 @@ public:
 	void WriteTo(cxx::Secret &output, cxx::Factory &factory) const;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

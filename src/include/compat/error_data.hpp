@@ -4,6 +4,7 @@
 #include "compat/exception.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 //! A captured exception, kept to be thrown again later, possibly with more context
 class ErrorData {
@@ -67,4 +68,5 @@ private:
 	multimap<string, string> headers;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

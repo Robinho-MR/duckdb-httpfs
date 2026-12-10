@@ -11,6 +11,7 @@
 #endif
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 void HTTPFSParams::RefreshTransportReuseDomain() {
 	http_util.Cast<HTTPFSUtil>().SetTransportReuseDomain(*this);
@@ -134,4 +135,5 @@ string HTTPFSUtil::DescribeRequestError(const string &client_error, int os_errno
 	return "transport failure: " + described;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

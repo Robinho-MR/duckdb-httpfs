@@ -4,6 +4,7 @@
 #include "http/core/http_transport_config.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 struct HTTPFSParams;
 
@@ -23,4 +24,5 @@ public:
 	bool verify_ssl = true;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -6,6 +6,7 @@
 #include <functional>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 //! Hints that accompany a file, e.g. from the listing it came from
 struct ExtendedOpenFileInfo {
@@ -139,4 +140,5 @@ private:
 	}
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

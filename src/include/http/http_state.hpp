@@ -8,6 +8,7 @@
 #include <functional>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 class CachedFileHandle;
 class CachedFileDownload;
@@ -277,4 +278,5 @@ private:
 	unordered_map<string, shared_ptr<HTTPFileState>> file_states DUCKDB_GUARDED_BY(file_states_mutex);
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

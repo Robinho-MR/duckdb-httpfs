@@ -5,11 +5,13 @@
 #include "compat/string_util.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 using LogLevel = cxx::LogLevel;
 
 //! Entries are written by threads that have no client context (reads run without one), so they are buffered and
-//! handed to the engine at the next callback that has one, and when a query ends.
+//! handed to the engine at the next callback that has one, and when a query ends, which keeps the logger of an
+//! operation alive until then.
 class Logger {
 public:
 	struct Entry {
@@ -83,4 +85,5 @@ public:
 		}                                                                                                              \
 	} while (false)
 
+} // namespace httpfs_stable
 } // namespace duckdb

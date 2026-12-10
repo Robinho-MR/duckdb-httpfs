@@ -45,6 +45,7 @@
 #endif
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 using std::array;
 using std::atomic;
@@ -341,4 +342,5 @@ private:
 	time_point<steady_clock> value;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

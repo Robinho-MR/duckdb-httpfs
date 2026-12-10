@@ -6,6 +6,7 @@
 #include <variant>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 //! printf-style formatting that, like the engine's, does not care about the length modifiers of a conversion
 namespace format_detail {
@@ -309,4 +310,5 @@ using case_insensitive_set_t = unordered_set<string, CaseInsensitiveStringHashFu
 template <typename T>
 using case_insensitive_tree_t = map<string, T, CaseInsensitiveStringCompare>;
 
+} // namespace httpfs_stable
 } // namespace duckdb

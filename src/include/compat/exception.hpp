@@ -3,6 +3,7 @@
 #include "compat/string_util.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 struct Exception {
 	//! Formats like the engine: a message without parameters is taken as it is
@@ -94,4 +95,5 @@ private:
 	multimap<string, string> headers;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -6,6 +6,7 @@
 #include "http/httpfs_curl_client.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 static void UpdateCACertFile(cxx::CustomOption::UpdateInput &input) {
 	auto value = input.GetValue();
@@ -19,6 +20,20 @@ static void UpdateCACertFile(cxx::CustomOption::UpdateInput &input) {
 	input.SetValue(cxx::Value::Create(
 	    input.GetContext().GetFactory(),
 	    cxx::varchar_t(input.GetContext().GetFileSystem().Expand(string(text.data(), text.size())).c_str())));
+}
+
+static void UpdateClientImplementation(cxx::CustomOption::UpdateInput &input) {
+	auto value = input.GetValue();
+	if (value.IsNull()) {
+		throw InvalidInputException("NULL is not a valid option for httpfs_client_implementation");
+	}
+	auto text = value.Get<cxx::varchar_t>();
+	string implementation(text.data(), text.size());
+	if (implementation != "curl" && implementation != "default" && implementation != "httplib") {
+		throw InvalidInputException(
+		    "Unsupported option for httpfs_client_implementation, only `curl`, `httplib` and `default` are currently "
+		    "supported");
+	}
 }
 
 static void UpdateExtraHTTPHeaders(cxx::CustomOption::UpdateInput &input) {
@@ -61,9 +76,10 @@ void HTTPSettings::Register(cxx::Extension &extension, cxx::Factory &factory) {
 	options.Boolean("unsafe_disable_etag_checks", "Disable checks on ETag consistency", false);
 	options.UBigInt("hf_max_per_page", "Debug option to limit number of items returned in list requests", 0);
 	options.Varchar("httpfs_client_implementation", "Select which HTTP client implementation is used", "default",
-	                nullptr, cxx::SettingScope::GLOBAL);
+	                UpdateClientImplementation, cxx::SettingScope::GLOBAL);
 	options.Boolean("httpfs_connection_caching", "Enable connection caching for HTTP requests", true, nullptr,
 	                cxx::SettingScope::GLOBAL);
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

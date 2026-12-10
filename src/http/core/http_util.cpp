@@ -3,6 +3,7 @@
 #include "http/core/http_retry_budget.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 static const char *RequestTypeName(RequestType type) {
 	switch (type) {
@@ -596,4 +597,5 @@ string HTTPUtil::CreateSignatureV4(EncryptionUtil &encryption_util, const Signat
 	return string(const_char_ptr_cast(signature_str), sizeof(hash_str));
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb
