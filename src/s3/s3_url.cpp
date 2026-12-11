@@ -1,8 +1,8 @@
+#include "compat/compat.hpp"
 #include "s3/s3_url.hpp"
 
-#include "duckdb/common/string_util.hpp"
-
 namespace duckdb {
+inline namespace httpfs_stable {
 
 string S3Url::Decode(const string &input) {
 	return StringUtil::URLDecode(input, true);
@@ -311,4 +311,5 @@ string ParsedS3Url::BuildHTTPUrl(const string &request_path, const string &http_
 	return full_url;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

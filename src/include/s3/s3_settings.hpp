@@ -1,13 +1,12 @@
 #pragma once
 
+#include "compat/compat.hpp"
+
 #include "s3/s3_provider.hpp"
 
-#include "duckdb/common/common.hpp"
-#include "duckdb/common/optional_ptr.hpp"
-
 namespace duckdb {
+inline namespace httpfs_stable {
 
-struct DBConfig;
 class FileOpener;
 
 struct S3UploadConfig {
@@ -36,11 +35,11 @@ public:
 struct S3Settings {
 	static constexpr idx_t DEFAULT_LIST_CONCURRENCY = 256;
 
-	static void Register(DBConfig &config);
-	static void Initialize(DBConfig &config);
+	static void Register(cxx::Extension &extension, cxx::Factory &factory);
 	static bool URLParametersEnabled(optional_ptr<FileOpener> opener);
 	//! Migration advice for errors where the disabled legacy URL behavior is relevant.
 	static string LegacyURLBehaviorHint();
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

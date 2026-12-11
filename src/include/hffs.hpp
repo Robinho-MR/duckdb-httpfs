@@ -1,8 +1,11 @@
 #pragma once
 
+#include "compat/compat.hpp"
+
 #include "http/httpfs.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 struct ParsedHFUrl {
 	//! Repository coordinates
@@ -66,4 +69,5 @@ private:
 	ParsedHFUrl parsed_url;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -1,9 +1,12 @@
 #pragma once
 
+#include "compat/compat.hpp"
+
 #include "s3/s3_request.hpp"
 #include "s3/s3_xml_response.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 enum class S3ListMode : uint8_t { FLAT, HIERARCHICAL };
 
@@ -15,4 +18,5 @@ struct AWSListObjectV2 {
 	static void AppendFileList(const S3ListObjectsV2Result &response, vector<OpenFileInfo> &result);
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

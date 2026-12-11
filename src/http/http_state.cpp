@@ -1,8 +1,19 @@
+#include "compat/compat.hpp"
 #include "http/http_state.hpp"
-#include "duckdb/main/http/http_util.hpp"
-#include "duckdb/main/query_profiler.hpp"
+#include "http/core/http_util.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
+
+static string DrawPadded(const string &str, idx_t width) {
+	if (str.size() > width) {
+		return str.substr(0, width);
+	}
+	width -= str.size();
+	auto half_spaces = width / 2;
+	auto extra_left_space = width % 2 != 0 ? 1 : 0;
+	return string(half_spaces + extra_left_space, ' ') + str + string(half_spaces, ' ');
+}
 
 bool HTTPStateCounters::IsEmpty() const {
 	return head_count == 0 && get_count == 0 && put_count == 0 && post_count == 0 && delete_count == 0 &&
@@ -193,17 +204,13 @@ bool HTTPState::IsEmpty() const {
 	return GetCounters().IsEmpty();
 }
 
-shared_ptr<HTTPState> HTTPState::TryGetState(ClientContext &context) {
-	return TryGetState(context.GetContext());
-}
-
-shared_ptr<HTTPState> HTTPState::TryGetState(Context &context) {
-	return context.GetRegisteredState().GetOrCreate<HTTPState>("http_state");
+shared_ptr<HTTPState> HTTPState::TryGetState(cxx::Context &context) {
+	return SharedContextState<HTTPState>::Get(context, "http_state", []() { return make_shared_ptr<HTTPState>(); });
 }
 
 shared_ptr<HTTPState> HTTPState::TryGetState(optional_ptr<FileOpener> opener) {
 	auto context = FileOpener::TryGetContext(opener);
-	if (context && context->IsClient()) {
+	if (context) {
 		return TryGetState(*context);
 	}
 	return nullptr;
@@ -223,16 +230,16 @@ void HTTPState::WriteProfilingInformation(std::ostream &ss) {
 	constexpr idx_t TOTAL_BOX_WIDTH = 39;
 	ss << "┌─────────────────────────────────────┐\n";
 	ss << "│┌───────────────────────────────────┐│\n";
-	ss << "││" + QueryProfiler::DrawPadded("HTTPFS HTTP Stats", TOTAL_BOX_WIDTH - 4) + "││\n";
+	ss << "││" + DrawPadded("HTTPFS HTTP Stats", TOTAL_BOX_WIDTH - 4) + "││\n";
 	ss << "││                                   ││\n";
-	ss << "││" + QueryProfiler::DrawPadded(read, TOTAL_BOX_WIDTH - 4) + "││\n";
-	ss << "││" + QueryProfiler::DrawPadded(written, TOTAL_BOX_WIDTH - 4) + "││\n";
-	ss << "││" + QueryProfiler::DrawPadded(head, TOTAL_BOX_WIDTH - 4) + "││\n";
-	ss << "││" + QueryProfiler::DrawPadded(get, TOTAL_BOX_WIDTH - 4) + "││\n";
-	ss << "││" + QueryProfiler::DrawPadded(put, TOTAL_BOX_WIDTH - 4) + "││\n";
-	ss << "││" + QueryProfiler::DrawPadded(post, TOTAL_BOX_WIDTH - 4) + "││\n";
-	ss << "││" + QueryProfiler::DrawPadded(del, TOTAL_BOX_WIDTH - 4) + "││\n";
-	ss << "││" + QueryProfiler::DrawPadded(options, TOTAL_BOX_WIDTH - 4) + "││\n";
+	ss << "││" + DrawPadded(read, TOTAL_BOX_WIDTH - 4) + "││\n";
+	ss << "││" + DrawPadded(written, TOTAL_BOX_WIDTH - 4) + "││\n";
+	ss << "││" + DrawPadded(head, TOTAL_BOX_WIDTH - 4) + "││\n";
+	ss << "││" + DrawPadded(get, TOTAL_BOX_WIDTH - 4) + "││\n";
+	ss << "││" + DrawPadded(put, TOTAL_BOX_WIDTH - 4) + "││\n";
+	ss << "││" + DrawPadded(post, TOTAL_BOX_WIDTH - 4) + "││\n";
+	ss << "││" + DrawPadded(del, TOTAL_BOX_WIDTH - 4) + "││\n";
+	ss << "││" + DrawPadded(options, TOTAL_BOX_WIDTH - 4) + "││\n";
 	ss << "│└───────────────────────────────────┘│\n";
 	ss << "└─────────────────────────────────────┘\n";
 }
@@ -257,4 +264,5 @@ void HTTPState::EraseFileState(const string &path) {
 	file_states.erase(path);
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -1,19 +1,14 @@
 #pragma once
 
-#include "duckdb/main/http/http_util.hpp"
-#include "duckdb/common/mutex.hpp"
-#include "duckdb/common/unordered_map.hpp"
-#include "duckdb/logging/log_type.hpp"
+#include "compat/compat.hpp"
+#include "http/core/http_util.hpp"
+
 #include "http/httpfs_transport.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
-class HTTPFSInfoLogType : public LogType {
-public:
-	HTTPFSInfoLogType() : LogType(NAME, LogLevel::LOG_INFO) {
-	}
-
-public:
+struct HTTPFSInfoLogType {
 	static string ConstructLogMessage(const string &type, const string &host, const string &payload = "") {
 		if (payload.empty()) {
 			return "{\"type\":\"" + type + "\",\"host\":\"" + host + "\"}";
@@ -21,11 +16,9 @@ public:
 		return "{\"type\":\"" + type + "\",\"host\":\"" + host + "\",\"payload\":\"" + payload + "\"}";
 	}
 
-public:
 	static constexpr const char *NAME = "HTTPFSInfo";
 	static constexpr LogLevel LEVEL = LogLevel::LOG_INFO;
 };
-class HTTPLogger;
 class FileOpener;
 struct FileOpenerInfo;
 class HTTPState;
@@ -74,6 +67,10 @@ public:
 	bool enable_curl_server_cert_verification = true;
 	idx_t hf_max_per_page = DEFAULT_HF_MAX_PER_PAGE;
 	string ca_cert_file;
+	//! Whether the configuration allows access outside the database (enable_external_access)
+	bool enable_external_access = true;
+	//! The PEM bundle server certificates are verified against, read through the file system of the client
+	shared_ptr<const string> ca_cert_bundle;
 	string bearer_token;
 	bool unsafe_disable_etag_checks {false};
 	bool s3_version_id_pinning {false};
@@ -97,15 +94,13 @@ private:
 
 class HTTPFSUtil : public HTTPUtil {
 public:
-	explicit HTTPFSUtil(optional_ptr<DatabaseInstance> db = nullptr);
+	HTTPFSUtil() = default;
 
 public:
-	unique_ptr<HTTPParams> InitializeParameters(optional_ptr<FileOpener> opener,
-	                                            optional_ptr<FileOpenerInfo> info) override;
+	unique_ptr<HTTPParams> InitializeParameters(optional_ptr<FileOpener> opener, optional_ptr<FileOpenerInfo> info);
 	//! Read HTTPFS settings without publishing a transport reuse domain.
 	static unique_ptr<HTTPFSParams> InitializeRawParameters(HTTPFSUtil &http_util, optional_ptr<FileOpener> opener,
 	                                                        optional_ptr<FileOpenerInfo> info);
-	unique_ptr<HTTPClient> InitializeClient(HTTPParams &http_params, const string &proto_host_port) override;
 	void LogRequest(BaseRequest &request, optional_ptr<HTTPResponse> response) override;
 	//! S3's 400 RequestTimeout is retryable; core only knows the generic statuses.
 	bool ShouldRetry(const BaseRequest &request, const HTTPResponse &response) override;
@@ -113,7 +108,8 @@ public:
 	void PrepareAttempt(BaseRequest &request, idx_t attempt, idx_t max_attempts) override;
 	HTTPTransportReusePolicy GetTransportReusePolicy() const override;
 
-	static HTTPUtil &GetHTTPUtil(optional_ptr<FileOpener> opener);
+	//! The provider selected by the settings of the opener's client
+	static HTTPFSUtil &GetHTTPUtil(optional_ptr<FileOpener> opener);
 	static const char *GetRequestMethod(RequestType request_type);
 	//! Preserve serialized exceptions and report plain request errors as IO errors.
 	static void ThrowIfRequestError(const HTTPResponse &response, RequestType request_type, const string &display_url);
@@ -123,21 +119,14 @@ public:
 
 	string GetName() const override;
 
-	optional_ptr<DatabaseInstance> TryGetDatabase() const {
-		return db;
-	}
-
 	//! The PEM bundle used to verify server certificates: the ca_cert_file setting, or else the first bundle found
 	//! at a well-known location. It is read through the database's file system, so allowed_paths applies to it.
 	//! Returns nullptr when no bundle is available, in which case the client relies on the platform's own store.
-	shared_ptr<const string> GetCertificateBundle(const string &ca_cert_file);
+	static shared_ptr<const string> ResolveCertificateBundle(cxx::Context &context, const string &ca_cert_file);
 	static bool IsSecureConnection(const string &proto_host_port);
 	//! A client's transport error, naming file descriptor exhaustion when that is what made it fail: the clients
 	//! report it as whatever step could not open its socket or file (a host lookup, a connection, memory).
 	static string DescribeRequestError(const string &client_error, int os_errno = 0);
-
-protected:
-	optional_ptr<DatabaseInstance> db;
 
 private:
 	friend struct HTTPFSParams;
@@ -153,18 +142,13 @@ private:
 	//! Exact reusable configurations retained by this provider.
 	vector<HTTPFSConnectionConfig> transport_reuse_domains DUCKDB_GUARDED_BY(transport_reuse_lock);
 	//! Protects the certificate bundle cache.
-	mutex certificate_lock;
-	//! Bundles read so far, by ca_cert_file setting (the empty string for the default locations).
-	unordered_map<string, shared_ptr<const string>> certificate_bundles;
 	//! Next non-recycled transport domain identity.
 	idx_t next_transport_reuse_domain DUCKDB_GUARDED_BY(transport_reuse_lock) = 1;
 };
 
-#ifndef __EMSCRIPTEN__
-
 class HTTPFSCurlUtil : public HTTPFSUtil {
 public:
-	explicit HTTPFSCurlUtil(bool connection_caching_enabled_p = true, optional_ptr<DatabaseInstance> db = nullptr);
+	explicit HTTPFSCurlUtil(bool connection_caching_enabled_p = true);
 
 public:
 	unique_ptr<HTTPClient> InitializeClient(HTTPParams &http_params, const string &proto_host_port) override;
@@ -179,6 +163,5 @@ private:
 	const bool connection_caching_enabled;
 };
 
-#endif
-
+} // namespace httpfs_stable
 } // namespace duckdb

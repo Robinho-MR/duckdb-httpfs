@@ -1,13 +1,12 @@
 #pragma once
 
+#include "compat/compat.hpp"
+
 #include "s3/s3_endpoint.hpp"
 #include "s3/s3_provider.hpp"
 
-#include "duckdb/common/file_opener.hpp"
-#include "duckdb/main/config.hpp"
-#include "duckdb/main/secret/secret_manager.hpp"
-
 namespace duckdb {
+inline namespace httpfs_stable {
 
 enum class S3EndpointMode : uint8_t { AUTOMATIC, EXPLICIT };
 
@@ -214,14 +213,6 @@ private:
 
 struct AWSEnvironmentCredentialsProvider {
 public:
-	explicit AWSEnvironmentCredentialsProvider(DBConfig &config) : config(config) {
-	}
-
-public:
-	void SetExtensionOptionValue(const Identifier &key, const char *env_var);
-	void SetAll();
-
-public:
 	static constexpr const char *REGION_ENV_VAR = "AWS_REGION";
 	static constexpr const char *DEFAULT_REGION_ENV_VAR = "AWS_DEFAULT_REGION";
 	static constexpr const char *ACCESS_KEY_ENV_VAR = "AWS_ACCESS_KEY_ID";
@@ -232,8 +223,7 @@ public:
 	static constexpr const char *DUCKDB_KMS_KEY_ID_ENV_VAR = "DUCKDB_S3_KMS_KEY_ID";
 	static constexpr const char *DUCKDB_REQUESTER_PAYS_ENV_VAR = "DUCKDB_S3_REQUESTER_PAYS";
 	static constexpr const char *DUCKDB_URL_STYLE_ENV_VAR = "DUCKDB_S3_URL_STYLE";
-
-	DBConfig &config;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

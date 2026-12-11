@@ -1,21 +1,13 @@
 #pragma once
-#include "http/http_object_version.hpp"
 
-#include "duckdb/common/atomic.hpp"
-#include "duckdb/common/chrono.hpp"
-#include "duckdb/common/list.hpp"
-#include "duckdb/common/mutex.hpp"
-#include "duckdb/common/optional.hpp"
-#include "duckdb/common/string.hpp"
-#include "duckdb/common/types.hpp"
-#include "duckdb/common/unordered_map.hpp"
-#include "duckdb/main/client_context.hpp"
-#include "duckdb/main/client_context_state.hpp"
+#include "compat/compat.hpp"
+#include "http/http_object_version.hpp"
 
 #include <stddef.h>
 #include <string>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 struct HTTPMetadataCacheEntry {
 	idx_t length;
@@ -30,7 +22,7 @@ struct HTTPMetadataCacheEntry {
 enum class HTTPMetadataCacheMode : uint8_t { GLOBAL, QUERY_LOCAL };
 
 //! Simple cache with a max age for an entry to be valid
-class HTTPMetadataCache : public ClientContextState {
+class HTTPMetadataCache : public SharedState {
 public:
 	explicit HTTPMetadataCache(HTTPMetadataCacheMode mode_p) : mode(mode_p) {
 	}
@@ -71,7 +63,7 @@ public:
 	}
 
 	//! Called by the ClientContext when the current query ends
-	void QueryEnd(ClientContext &context) override {
+	void QueryEnd() override {
 		if (mode == HTTPMetadataCacheMode::QUERY_LOCAL) {
 			Clear();
 		}
@@ -86,4 +78,5 @@ private:
 	mutable unordered_map<string, HTTPMetadataCacheEntry> map DUCKDB_GUARDED_BY(lock);
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -1,19 +1,14 @@
+#include "compat/compat.hpp"
 #include "http/httpfs_client.hpp"
 #include "http/http_state.hpp"
-#include "duckdb/common/thread_annotation/thread_annotation.hpp"
-#include "duckdb/logging/logger.hpp"
-
-#define CPPHTTPLIB_OPENSSL_SUPPORT
 
 #include <curl/curl.h>
 #include <mutex>
-#include "duckdb/common/exception/http_exception.hpp"
 
-#ifndef __EMSCRIPTEN__
 #include "http/httpfs_curl_client.hpp"
-#endif
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 static size_t RequestWriteCallback(void *contents, size_t size, size_t nmemb, void *userp) {
 	auto total_size = size * nmemb;
@@ -213,17 +208,7 @@ private:
 			if (!params.VerifyServerCertificate()) {
 				return;
 			}
-			auto &http_util = params.http_util.Cast<HTTPFSUtil>();
-			if (HTTPFSUtil::IsSecureConnection(client.GetBaseUrl())) {
-				client.ca_cert_bundle = http_util.GetCertificateBundle(params.ca_cert_file);
-				return;
-			}
-			// an http request can be redirected to https, which needs the bundle - but a plain http request does not
-			try {
-				client.ca_cert_bundle = http_util.GetCertificateBundle(params.ca_cert_file);
-			} catch (std::exception &) {
-				client.ca_cert_bundle.reset();
-			}
+			client.ca_cert_bundle = params.ca_cert_bundle;
 		}
 
 		static void ConfigureCredentials(HTTPFSCurlClient &client, const HTTPFSParams &params) {
@@ -761,6 +746,24 @@ private:
 		request_info->response_code = 0;
 	}
 
+	static HTTPRequestErrorType ClassifyCurlError(CURLcode res) {
+		switch (res) {
+		case CURLE_OPERATION_TIMEDOUT:
+			return HTTPRequestErrorType::TIMEOUT;
+		case CURLE_COULDNT_RESOLVE_PROXY:
+		case CURLE_COULDNT_RESOLVE_HOST:
+		case CURLE_COULDNT_CONNECT:
+			return HTTPRequestErrorType::CONNECT;
+		case CURLE_SSL_CONNECT_ERROR:
+		case CURLE_PEER_FAILED_VERIFICATION:
+		case CURLE_SSL_CACERT_BADFILE:
+		case CURLE_SSL_CERTPROBLEM:
+			return HTTPRequestErrorType::TLS;
+		default:
+			return HTTPRequestErrorType::TRANSPORT;
+		}
+	}
+
 	unique_ptr<HTTPResponse> TransformResponseCurl(CURLcode res, bool include_body = true) {
 		auto status_code = HTTPUtil::ToStatusCode(request_info->response_code);
 		auto response = make_uniq<HTTPResponse>(status_code);
@@ -771,14 +774,16 @@ private:
 				os_errno = curl->GetExecuteErrno();
 			}
 			response->request_error =
-			    HTTPFSUtil::DescribeRequestError(curl_easy_strerror(res), static_cast<int>(os_errno));
+			    HTTPRequestError(ClassifyCurlError(res),
+			                     HTTPFSUtil::DescribeRequestError(curl_easy_strerror(res), static_cast<int>(os_errno)));
 			return response;
 		}
 		if (request_info->response_code == 0) {
 			// curl reported success without a status line: the connection ended before a response arrived
 			response->url = request_info->url;
 			response->request_error =
-			    HTTPFSUtil::DescribeRequestError("the connection ended before a response arrived");
+			    HTTPRequestError(HTTPRequestErrorType::TRANSPORT,
+			                     HTTPFSUtil::DescribeRequestError("the connection ended before a response arrived"));
 			return response;
 		}
 		if (include_body) {
@@ -850,8 +855,8 @@ unique_ptr<HTTPClient> HTTPFSCurlUtil::InitializeClient(HTTPParams &http_params,
 	return std::move(client);
 }
 
-HTTPFSCurlUtil::HTTPFSCurlUtil(bool connection_caching_enabled_p, optional_ptr<DatabaseInstance> db_p)
-    : HTTPFSUtil(db_p), connection_caching_enabled(connection_caching_enabled_p) {
+HTTPFSCurlUtil::HTTPFSCurlUtil(bool connection_caching_enabled_p)
+    : connection_caching_enabled(connection_caching_enabled_p) {
 }
 
 bool HTTPFSCurlUtil::GetDefaultVerifySSL(const HTTPFSParams &params) const {
@@ -866,4 +871,5 @@ string HTTPFSCurlUtil::GetName() const {
 	return "HTTPFS-Curl";
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

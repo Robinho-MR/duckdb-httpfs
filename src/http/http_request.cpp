@@ -1,11 +1,8 @@
+#include "compat/compat.hpp"
 #include "http/httpfs.hpp"
 
-#include "duckdb/common/error_data.hpp"
-#include "duckdb/common/exception/http_exception.hpp"
-#include "duckdb/common/helper.hpp"
-#include "duckdb/common/types/time.hpp"
-
 namespace duckdb {
+inline namespace httpfs_stable {
 
 static string StripETagQuotes(const string &etag) {
 	if (etag.size() >= 2 && etag.front() == '"' && etag.back() == '"') {
@@ -302,12 +299,8 @@ void HTTPFSUtil::ThrowIfRequestError(const HTTPResponse &response, RequestType r
 		return;
 	}
 	auto &request_error = response.GetRequestError();
-	// Core may return a serialized exception instead of a transport error.
-	const ErrorData error(request_error);
-	if (error.Type() != ExceptionType::INVALID) {
-		error.Throw();
-	}
-	throw IOException("%s error for HTTP %s to '%s'", request_error, GetRequestMethod(request_type), display_url);
+	throw IOException("%s error for HTTP %s to '%s'", request_error.ToString(), GetRequestMethod(request_type),
+	                  display_url);
 }
 
 HTTPException HTTPFSUtil::GetHTTPStatusError(const HTTPResponse &response, RequestType request_type,
@@ -413,4 +406,5 @@ HTTPRequestResult HTTPFileSystem::GetRangeRequest(FileHandle &handle, string url
 	return {std::move(result), std::move(captured), std::move(target.display_url)};
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

@@ -1,87 +1,38 @@
-#include "httpfs_extension.hpp"
-#include "http/httpfs_client.hpp"
-#include "http/http_settings.hpp"
+#include "duckdb_cpp_extension.hpp"
+
+#include "compat/compat.hpp"
 #include "create_secret_functions.hpp"
-#include "duckdb.hpp"
+#include "crypto_provider.hpp"
+#include "http/http_settings.hpp"
+#include "http/httpfs_client.hpp"
+#include "httpfs_vfs.hpp"
 #include "s3/s3_settings.hpp"
-#include "s3/s3fs.hpp"
-#include "hffs.hpp"
-#include "duckdb/logging/log_manager.hpp"
-#ifdef OVERRIDE_ENCRYPTION_UTILS
-#include "crypto.hpp"
-#elif defined(__EMSCRIPTEN__)
-#include "mbedtls_wrapper.hpp"
-#endif // OVERRIDE_ENCRYPTION_UTILS
 
-namespace duckdb {
+DUCKDB_CPP_EXTENSION_ENTRYPOINT(duckdb::cxx::Extension &extension, duckdb::cxx::Context &context) {
+	auto &factory = context.GetFactory();
 
-struct HTTPFSExtensionLoader {
-	static void RegisterFileSystems(DatabaseInstance &instance) {
-		auto &fs = VirtualFileSystem::Get(instance);
-		fs.RegisterSubSystem(make_uniq<HTTPFileSystem>());
-		fs.RegisterSubSystem(make_uniq<HuggingFaceFileSystem>());
-		fs.RegisterSubSystem(make_uniq<S3FileSystem>(BufferManager::GetBufferManager(instance)));
+	// the options of a restarted database outlive the extension that registered them
+	if (!context.GetConfig().TryGetOption("http_timeout")) {
+		duckdb::HTTPSettings::Register(extension, factory);
+		duckdb::S3Settings::Register(extension, factory);
 	}
 
-	static void RegisterSettings(DatabaseInstance &instance) {
-		auto &config = DBConfig::GetConfig(instance);
-		HTTPSettings::Register(config);
-		S3Settings::Register(config);
-		HTTPSettings::Initialize(instance);
-		S3Settings::Initialize(config);
+	duckdb::CreateS3SecretFunctions::Register(extension, factory);
+	duckdb::CreateBearerTokenFunctions::Register(extension, factory);
+
+	// the callbacks of a file system keep it alive for as long as the database
+	duckdb::RegisterFileSystems(extension);
+
+	try {
+		extension.RegisterLogType(duckdb::HTTPFSInfoLogType::NAME, duckdb::cxx::LogLevel::LOG_INFO);
+	} catch (std::exception &) {
+		// a database that loads the extension twice keeps the type it registered the first time
 	}
 
-	static void RegisterSecrets(ExtensionLoader &loader) {
-		CreateS3SecretFunctions::Register(loader);
-		CreateBearerTokenFunctions::Register(loader);
+	// encryption needs a provider DuckDB considers secure, which the built-in one is not
+	try {
+		extension.RegisterCryptoProvider(factory, duckdb::CreateOpenSSLCryptoProvider());
+	} catch (std::exception &) {
+		// the database already has a crypto provider, which keeps being used
 	}
-
-	static void ConfigureEncryption(DBConfig &config) {
-#ifdef OVERRIDE_ENCRYPTION_UTILS
-		config.encryption_util = make_shared_ptr<AESStateSSLFactory>();
-#elif defined(__EMSCRIPTEN__)
-		if (!config.encryption_util) {
-			config.encryption_util = make_shared_ptr<duckdb_mbedtls::MbedTlsWrapper::AESStateMBEDTLSFactory>();
-		}
-#endif
-	}
-
-	static void Load(ExtensionLoader &loader) {
-		auto &instance = loader.GetDatabaseInstance();
-		auto &config = DBConfig::GetConfig(instance);
-		RegisterSettings(instance);
-		RegisterSecrets(loader);
-		ConfigureEncryption(config);
-
-		instance.GetLogManager().RegisterLogType(make_uniq<HTTPFSInfoLogType>());
-		RegisterFileSystems(instance);
-	}
-};
-
-static void LoadInternal(ExtensionLoader &loader) {
-	HTTPFSExtensionLoader::Load(loader);
-}
-
-void HttpfsExtension::Load(ExtensionLoader &loader) {
-	LoadInternal(loader);
-}
-string HttpfsExtension::Name() {
-	return "httpfs";
-}
-
-string HttpfsExtension::Version() const {
-#ifdef EXT_VERSION_HTTPFS
-	return EXT_VERSION_HTTPFS;
-#else
-	return "";
-#endif
-}
-
-} // namespace duckdb
-
-extern "C" {
-
-DUCKDB_CPP_EXTENSION_ENTRY(httpfs, loader) {
-	duckdb::LoadInternal(loader);
-}
 }

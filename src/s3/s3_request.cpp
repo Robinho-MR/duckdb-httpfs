@@ -1,5 +1,5 @@
+#include "compat/compat.hpp"
 #include "s3/s3_request.hpp"
-#include "duckdb/main/http/http_retry_budget.hpp"
 
 #include "s3/s3fs.hpp"
 #include "s3/s3_settings.hpp"
@@ -7,23 +7,10 @@
 #include "create_secret_functions.hpp"
 #include "http/http_state.hpp"
 
-#include "duckdb/common/exception/http_exception.hpp"
-#include "duckdb/common/hash_functions.hpp"
-#include "duckdb/common/helper.hpp"
-#include "duckdb/main/http/http_util.hpp"
-#include "duckdb/common/string_util.hpp"
-#include "duckdb/common/types/timestamp.hpp"
-#include "duckdb/function/scalar/strftime_format.hpp"
-#include "duckdb/logging/file_system_logger.hpp"
-#include "duckdb/logging/logger.hpp"
-#include "duckdb/main/client_context_file_opener.hpp"
-#include "duckdb/main/config.hpp"
-#include "duckdb/main/secret/secret_manager.hpp"
-#include "duckdb/main/settings.hpp"
-
 #include <algorithm>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 S3RefreshableHTTPParams::S3RefreshableHTTPParams(const HTTPFSParams &params) {
 	http_proxy = params.http_proxy;
@@ -207,8 +194,8 @@ private:
 		}
 		if (datetime_now.empty()) {
 			auto timestamp = Timestamp::GetCurrentTimestamp();
-			date_now = StrfTimeFormat::Format(timestamp, "%Y%m%d");
-			datetime_now = StrfTimeFormat::Format(timestamp, "%Y%m%dT%H%M%SZ");
+			date_now = FormatTimestamp(timestamp, "%Y%m%d");
+			datetime_now = FormatTimestamp(timestamp, "%Y%m%dT%H%M%SZ");
 		}
 	}
 
@@ -373,22 +360,19 @@ static HTTPHeaders CreateConfiguredS3Headers(const HTTPConfiguredHeaders &config
 	return result;
 }
 
-static void VerifyCopySourceAccess(optional_ptr<DatabaseInstance> database, const S3AuthParams &auth_params,
+static void VerifyCopySourceAccess(bool external_access_enabled, const S3AuthParams &auth_params,
                                    const HTTPHeaders &headers) {
-	if (!database || Settings::Get<EnableExternalAccessSetting>(*database)) {
+	if (external_access_enabled) {
 		return;
 	}
-	// The request path identifies the destination. Also check access to each copy source.
+	// The request path identifies the destination. With external access disabled no copy source is accessible.
 	for (const auto header_name : {"x-amz-copy-source", "x-goog-copy-source"}) {
 		if (!headers.HasHeader(header_name)) {
 			continue;
 		}
 		auto source_path = S3Url::GetCopySourcePath(headers.GetHeaderValue(header_name), auth_params);
-		if (!database->config.CanAccessFile(source_path, FileType::FILE_TYPE_REGULAR)) {
-			throw PermissionException(
-			    "Cannot access S3 copy source \"%s\" - file system operations are disabled by configuration",
-			    source_path);
-		}
+		throw PermissionException(
+		    "Cannot access S3 copy source \"%s\" - file system operations are disabled by configuration", source_path);
 	}
 }
 
@@ -397,8 +381,7 @@ HTTPHeaders S3RequestUtil::CreateHeaders(EncryptionUtil &encryption_util, const 
                                          const S3AuthParams &auth_params, string date_now, string datetime_now,
                                          string payload_hash, string content_type, string content_md5,
                                          const HTTPConfiguredHeaders &configured_headers,
-                                         const HTTPReadCondition &read_condition,
-                                         optional_ptr<DatabaseInstance> database) {
+                                         const HTTPReadCondition &read_condition, bool external_access_enabled) {
 	const auto &host = parsed_url.GetHost();
 	auto &operation_info = GetOperationInfo(operation);
 	const auto &encoded_path = operation_info.target == S3RequestTarget::BUCKET ? parsed_url.GetEncodedBucketPath()
@@ -407,7 +390,7 @@ HTTPHeaders S3RequestUtil::CreateHeaders(EncryptionUtil &encryption_util, const 
 	auto &credentials = auth_params.GetCredentials();
 	auto &request_options = auth_params.GetRequestOptions();
 	auto headers = CreateConfiguredS3Headers(configured_headers, provider.GetType());
-	VerifyCopySourceAccess(database, auth_params, headers);
+	VerifyCopySourceAccess(external_access_enabled, auth_params, headers);
 	auto auth_type = provider.GetAuthType(auth_params);
 	// GCS rejects x-goog-if-generation-match on AWS4-HMAC-SHA256 (HMAC key) requests with 400 ExcessHeaderValues.
 	// The response generation is still validated after the read.
@@ -467,24 +450,21 @@ S3RefreshableHTTPParams S3RequestExecutor::ReadRefreshableHTTPParams(HTTPFSUtil 
 	return S3RefreshableHTTPParams(*params);
 }
 
-static bool TryRefreshS3SecretForPath(ClientContext &context, const string &path) {
-	auto transaction = CatalogTransaction::GetSystemCatalogTransaction(context);
+static bool TryRefreshS3SecretForPath(cxx::Context &context, const string &path) {
 	bool refreshed_secret = false;
 	for (const auto type : S3SecretConfig::SecretTypes()) {
-		auto res = context.db->GetSecretManager().LookupSecret(transaction, path, type);
-		if (res.HasMatch()) {
-			refreshed_secret |= CreateS3SecretFunctions::TryRefreshS3Secret(context, *res.secret_entry);
+		auto secret = context.LookupSecret(path, type);
+		if (secret) {
+			refreshed_secret |= CreateS3SecretFunctions::TryRefreshS3Secret(context, *secret);
 		}
 	}
 	return refreshed_secret;
 }
 
 bool S3RequestExecutor::CredentialRefreshEnabled(optional_ptr<FileOpener> opener) {
-	Value value;
-	if (FileOpener::TryGetCurrentSetting(opener, "httpfs_enable_credential_refresh", value)) {
-		return value.GetValue<bool>();
-	}
-	return true;
+	bool enabled = true;
+	FileOpener::TryGetCurrentSetting(opener, "httpfs_enable_credential_refresh", enabled);
+	return enabled;
 }
 
 static bool ReloadS3AuthMaterial(optional_ptr<FileOpener> opener, const OpenFileInfo &file, S3AuthParams &auth_params,
@@ -513,7 +493,7 @@ static bool ReloadS3AuthMaterial(optional_ptr<FileOpener> opener, const OpenFile
 	return true;
 }
 
-static bool TryRefreshS3AuthMaterial(optional_ptr<ClientContext> context, optional_ptr<FileOpener> opener,
+static bool TryRefreshS3AuthMaterial(optional_ptr<cxx::Context> context, optional_ptr<FileOpener> opener,
                                      const OpenFileInfo &file, S3AuthParams &auth_params, HTTPFSParams &http_params,
                                      bool credential_refresh_enabled, bool preserve_region = false) {
 	if (!credential_refresh_enabled) {
@@ -533,8 +513,7 @@ static bool TryRefreshS3AuthMaterial(optional_ptr<ClientContext> context, option
 		}
 		string secret_name;
 		if (file.extended_info && file.extended_info->TryGetSecretName(secret_name)) {
-			auto transaction = CatalogTransaction::GetSystemCatalogTransaction(*context);
-			auto secret = SecretManager::Get(*context).GetSecretByName(transaction, secret_name);
+			auto secret = context->GetSecretByName(secret_name);
 			if (!secret || !CreateS3SecretFunctions::TryRefreshS3Secret(*context, *secret)) {
 				return false;
 			}
@@ -575,10 +554,11 @@ S3RequestData S3RequestExecutor::CreateRequestData(EncryptionUtil &encryption_ut
 	result.target.http_url = operation_info.target == S3RequestTarget::BUCKET
 	                             ? parsed_s3_url.GetBucketHTTPUrl(query.WireQuery())
 	                             : parsed_s3_url.GetHTTPUrl(query.WireQuery());
-	auto database = result.http_params->http_util.Cast<HTTPFSUtil>().TryGetDatabase();
-	result.headers = S3RequestUtil::CreateHeaders(
-	    encryption_util, parsed_s3_url, spec.operation, query, result.auth_params, "", "", spec.payload_hash,
-	    spec.content_type, spec.content_md5, session_request.configured_headers, spec.read_condition, database);
+	auto external_access_enabled = result.http_params->Cast<HTTPFSParams>().enable_external_access;
+	result.headers =
+	    S3RequestUtil::CreateHeaders(encryption_util, parsed_s3_url, spec.operation, query, result.auth_params, "", "",
+	                                 spec.payload_hash, spec.content_type, spec.content_md5,
+	                                 session_request.configured_headers, spec.read_condition, external_access_enabled);
 	return result;
 }
 
@@ -641,7 +621,7 @@ bool S3RequestUtil::IsRetryableReceivedResponse(const HTTPResponse &response) {
 }
 
 static bool IsS3RequestTimeoutError(const ErrorData &error) {
-	auto &extra_info = error.ExtraInfo();
+	auto extra_info = error.ExtraInfo();
 	auto status_entry = extra_info.find("status_code");
 	auto body_entry = extra_info.find("response_body");
 	if (status_entry == extra_info.end() || status_entry->second != "400" || body_entry == extra_info.end()) {
@@ -767,14 +747,15 @@ bool S3RequestExecutor::TryRefreshSession(HTTPRequestSession &session, const S3R
 		return false;
 	}
 
-	auto context = current_snapshot.client_context.lock();
-	if (!context) {
+	auto active_opener = ActiveOpener::Get();
+	if (!active_opener) {
 		return false;
 	}
-	ClientContextFileOpener opener(context->GetContext());
+	auto &opener = *active_opener;
+	optional_ptr<cxx::Context> context = &opener.context;
 	auto refreshed_auth_params = current_snapshot.auth_params;
 	auto refreshed_http_params = current_snapshot.Params();
-	if (!TryRefreshS3AuthMaterial(context, opener, current_snapshot.file, refreshed_auth_params, refreshed_http_params,
+	if (!TryRefreshS3AuthMaterial(context, &opener, current_snapshot.file, refreshed_auth_params, refreshed_http_params,
 	                              current_snapshot.credential_refresh_enabled, current_snapshot.region_redirected)) {
 		return session.Capture().snapshot->Cast<S3RequestSnapshot>().credential_generation !=
 		       failed_snapshot.credential_generation;
@@ -910,14 +891,12 @@ HTTPException S3RequestUtil::GetRequestError(const S3RequestContext &request_con
 }
 
 S3RequestSnapshot::S3RequestSnapshot(const HTTPFSParams &http_params, const S3AuthParams &auth_params_p,
-                                     OpenFileInfo file_p, weak_ptr<ClientContext> client_context_p,
-                                     bool credential_refresh_enabled_p, bool region_redirected_p,
+                                     OpenFileInfo file_p, bool credential_refresh_enabled_p, bool region_redirected_p,
                                      idx_t credential_generation_p,
                                      optional<S3MultipartUploadPolicy> multipart_upload_policy_p)
     : HTTPRequestSnapshot(http_params, TYPE), auth_params(auth_params_p), file(std::move(file_p)),
-      client_context(std::move(client_context_p)), credential_refresh_enabled(credential_refresh_enabled_p),
-      region_redirected(region_redirected_p), credential_generation(credential_generation_p),
-      multipart_upload_policy(std::move(multipart_upload_policy_p)) {
+      credential_refresh_enabled(credential_refresh_enabled_p), region_redirected(region_redirected_p),
+      credential_generation(credential_generation_p), multipart_upload_policy(std::move(multipart_upload_policy_p)) {
 }
 
 shared_ptr<S3RequestSnapshot> S3RequestSnapshot::Copy() const {
@@ -925,9 +904,8 @@ shared_ptr<S3RequestSnapshot> S3RequestSnapshot::Copy() const {
 }
 
 shared_ptr<S3RequestSnapshot> S3RequestSnapshot::Copy(const HTTPFSParams &http_params) const {
-	return make_shared_ptr<S3RequestSnapshot>(http_params, auth_params, file, client_context,
-	                                          credential_refresh_enabled, region_redirected, credential_generation,
-	                                          multipart_upload_policy);
+	return make_shared_ptr<S3RequestSnapshot>(http_params, auth_params, file, credential_refresh_enabled,
+	                                          region_redirected, credential_generation, multipart_upload_policy);
 }
 
 string S3RequestUtil::GetPayloadHash(EncryptionUtil &encryption_util, const_data_ptr_t buffer, idx_t buffer_len) {
@@ -1162,17 +1140,13 @@ shared_ptr<HTTPRequestSession> S3RequestExecutor::CreateSession(optional_ptr<Fil
                                                                 const S3AuthParams &auth_params) {
 	FileOpenerInfo info(file);
 	auto request_session = HTTPRequestSession::Create(opener, info);
-	weak_ptr<ClientContext> weak_context;
-	auto context = Context::TryGetClientContext(FileOpener::TryGetContext(opener));
 	auto refresh_enabled = CredentialRefreshEnabled(opener);
-	if (context && refresh_enabled) {
-		weak_context = context->shared_from_this();
-	}
 	auto captured = request_session->Capture();
-	request_session->TryPublish(captured.snapshot,
-	                            make_shared_ptr<S3RequestSnapshot>(captured.snapshot->Params(), auth_params, file,
-	                                                               std::move(weak_context), refresh_enabled));
+	request_session->TryPublish(
+	    captured.snapshot,
+	    make_shared_ptr<S3RequestSnapshot>(captured.snapshot->Params(), auth_params, file, refresh_enabled));
 	return request_session;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

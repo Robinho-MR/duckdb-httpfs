@@ -1,8 +1,7 @@
+#include "compat/compat.hpp"
 #include "http/httpfs_transport.hpp"
 
 #include "http/httpfs_client.hpp"
-
-#include "duckdb/common/string_util.hpp"
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #include <cerrno>
@@ -12,6 +11,7 @@
 #endif
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 void HTTPFSParams::RefreshTransportReuseDomain() {
 	http_util.Cast<HTTPFSUtil>().SetTransportReuseDomain(*this);
@@ -135,4 +135,5 @@ string HTTPFSUtil::DescribeRequestError(const string &client_error, int os_errno
 	return "transport failure: " + described;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb
