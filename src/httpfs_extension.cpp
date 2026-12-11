@@ -4,6 +4,7 @@
 #include "create_secret_functions.hpp"
 #include "crypto_provider.hpp"
 #include "http/http_settings.hpp"
+#include "http/httpfs_client.hpp"
 #include "httpfs_vfs.hpp"
 #include "s3/s3_settings.hpp"
 
@@ -21,6 +22,12 @@ DUCKDB_CPP_EXTENSION_ENTRYPOINT(duckdb::cxx::Extension &extension, duckdb::cxx::
 
 	// the callbacks of a file system keep it alive for as long as the database
 	duckdb::RegisterFileSystems(extension);
+
+	try {
+		extension.RegisterLogType(duckdb::HTTPFSInfoLogType::NAME, duckdb::cxx::LogLevel::LOG_INFO);
+	} catch (std::exception &) {
+		// a database that loads the extension twice keeps the type it registered the first time
+	}
 
 	// encryption needs a provider DuckDB considers secure, which the built-in one is not
 	try {

@@ -91,6 +91,18 @@ public:
 		return std::move(expanded_files);
 	}
 
+	//! Lists one more page and adds the files it matched to `batch`; returns whether more may follow
+	bool NextBatch(vector<OpenFileInfo> &batch, optional_ptr<FileOpener> current_opener) {
+		opener = current_opener;
+		if (!finished) {
+			ExpandNextPath();
+		}
+		batch.insert(batch.end(), std::make_move_iterator(expanded_files.begin()),
+		             std::make_move_iterator(expanded_files.end()));
+		expanded_files.clear();
+		return !finished;
+	}
+
 private:
 	bool ExpandNextPath() const;
 
@@ -446,6 +458,28 @@ void S3GlobResult::AppendMatchingFiles(idx_t count) const {
 
 vector<OpenFileInfo> S3FileSystem::Glob(const string &path, FileOpener *opener) {
 	return S3GlobResult(*this, path, opener, S3AuthResolveOptions::ForOperation(opener)).Expand();
+}
+
+namespace {
+
+class S3GlobIterator final : public GlobIterator {
+public:
+	S3GlobIterator(S3FileSystem &fs, const string &path, FileOpener *opener)
+	    : glob(fs, path, opener, S3AuthResolveOptions::ForOperation(opener)) {
+	}
+
+	bool Next(vector<OpenFileInfo> &batch, FileOpener *opener) override {
+		return glob.NextBatch(batch, opener);
+	}
+
+private:
+	S3GlobResult glob;
+};
+
+} // namespace
+
+unique_ptr<GlobIterator> S3FileSystem::GlobLazily(const string &path, FileOpener *opener) {
+	return make_uniq<S3GlobIterator>(*this, path, opener);
 }
 
 bool S3FileSystem::ListFiles(const string &directory,

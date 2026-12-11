@@ -27,10 +27,7 @@ class OperationScope {
 public:
 	explicit OperationScope(cxx::VirtualFileSystem::Info &info) {
 		auto context = info.TryGetContext();
-		if (!context) {
-			throw IOException("httpfs operations need a client, but none was passed to this operation");
-		}
-		opener = make_uniq<FileOpener>(*context);
+		opener = make_uniq<FileOpener>(context ? *context : info.GetDatabaseContext());
 		active = make_uniq<ActiveOpener::Scope>(*opener);
 	}
 	~OperationScope() {
@@ -185,6 +182,38 @@ cxx::FileListing GlobCallback(cxx::VirtualFileSystem::Info &info, std::string_vi
 	return listing;
 }
 
+//! The matches of a glob, listed as far as the query reads them
+class LazyGlob final : public cxx::VirtualFileSystem::GlobListing {
+public:
+	explicit LazyGlob(unique_ptr<GlobIterator> iterator_p) : iterator(std::move(iterator_p)) {
+	}
+
+	bool Next(cxx::VirtualFileSystem::Info &info, cxx::FileListing &batch) override {
+		OperationScope scope(info);
+		auto &factory = scope.GetOpener().context.GetFactory();
+		vector<OpenFileInfo> files;
+		auto has_more = iterator->Next(files, &scope.GetOpener());
+		for (auto &file : files) {
+			auto metadata = cxx::FileMetadata::Create();
+			metadata.SetType(cxx::FileType::REGULAR);
+			WriteHints(metadata, file, factory);
+			batch.AddEntry(file.path, cxx::FileType::REGULAR, metadata.AsView());
+		}
+		return has_more;
+	}
+
+private:
+	unique_ptr<GlobIterator> iterator;
+};
+
+std::unique_ptr<cxx::VirtualFileSystem::GlobListing> LazyGlobCallback(cxx::VirtualFileSystem::Info &info,
+                                                                      std::string_view pattern) {
+	auto &fs = FileSystemOf(info);
+	OperationScope scope(info);
+	return std::unique_ptr<cxx::VirtualFileSystem::GlobListing>(
+	    new LazyGlob(fs.GlobLazily(string(pattern), &scope.GetOpener())));
+}
+
 void RemoveFileCallback(cxx::VirtualFileSystem::Info &info, std::string_view path) {
 	auto &fs = FileSystemOf(info);
 	OperationScope scope(info);
@@ -262,7 +291,7 @@ void RegisterFileSystem(cxx::Extension &extension, const char *name, shared_ptr<
 	    .SetFileOpenCallback(OpenCallback)
 	    .SetStatCallback(StatCallback)
 	    .SetListCallback(ListCallback)
-	    .SetGlobCallback(GlobCallback)
+	    .SetLazyGlobCallback(LazyGlobCallback)
 	    .SetFileReadAtCallback(FileReadAtCallback)
 	    .SetFileStatCallback(FileStatCallback)
 	    .SetFileSyncCallback(FileSyncCallback)

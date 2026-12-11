@@ -35,8 +35,9 @@ HTTPSessionRequest HTTPRequestSnapshot::CreateRequest(HTTPHeaders headers) const
 	return {std::move(headers), std::move(request_params), std::move(configured_headers)};
 }
 
-HTTPRequestSession::HTTPRequestSession(shared_ptr<const HTTPRequestSnapshot> snapshot_p)
-    : current_snapshot(std::move(snapshot_p)) {
+HTTPRequestSession::HTTPRequestSession(shared_ptr<const HTTPRequestSnapshot> snapshot_p,
+                                       shared_ptr<HTTPTransportPool> pool_p)
+    : current_snapshot(std::move(snapshot_p)), pool(std::move(pool_p)) {
 	D_ASSERT(current_snapshot);
 }
 
@@ -45,7 +46,14 @@ shared_ptr<HTTPRequestSession> HTTPRequestSession::Create(optional_ptr<FileOpene
 	auto &http_util = HTTPFSUtil::GetHTTPUtil(opener);
 	auto params = http_util.InitializeParameters(opener, info);
 	auto snapshot = make_shared_ptr<HTTPRequestSnapshot>(params->Cast<HTTPFSParams>());
-	return make_shared_ptr<HTTPRequestSession>(std::move(snapshot));
+	shared_ptr<HTTPTransportPool> pool;
+	if (opener) {
+		pool = opener->context.GetObjectCache().GetOrCreate<HTTPTransportPool>(
+		    "httpfs", "transport_pool", [](idx_t &) { return make_shared_ptr<HTTPTransportPool>(); });
+	} else {
+		pool = make_shared_ptr<HTTPTransportPool>();
+	}
+	return make_shared_ptr<HTTPRequestSession>(std::move(snapshot), std::move(pool));
 }
 
 CapturedHTTPRequestSnapshot HTTPRequestSession::Capture() const {
@@ -64,8 +72,8 @@ HTTPRequestSnapshotPublication HTTPRequestSession::TryPublish(const shared_ptr<c
 	return {{current_snapshot}, true};
 }
 
-unique_ptr<HTTPClient> HTTPRequestSession::TakeIdleClient(const BaseRequest &request) {
-	lock_guard<mutex> guard(client_lock);
+unique_ptr<HTTPClient> HTTPTransportPool::Take(const BaseRequest &request) {
+	lock_guard<mutex> guard(lock);
 	for (idx_t i = 0; i < idle_clients.size(); i++) {
 		auto &client = idle_clients[i];
 		if (client->GetBaseUrl() == request.proto_host_port && client->CanReuse(request.params)) {
@@ -77,26 +85,34 @@ unique_ptr<HTTPClient> HTTPRequestSession::TakeIdleClient(const BaseRequest &req
 	return nullptr;
 }
 
-void HTTPRequestSession::ReturnClient(unique_ptr<HTTPClient> client) {
-	lock_guard<mutex> guard(client_lock);
+void HTTPTransportPool::Return(unique_ptr<HTTPClient> client) {
+	lock_guard<mutex> guard(lock);
 	if (idle_clients.size() < MAX_IDLE_CLIENTS) {
 		idle_clients.push_back(std::move(client));
 	}
 }
 
+void HTTPTransportPool::Clear() noexcept {
+	lock_guard<mutex> guard(lock);
+	idle_clients.clear();
+}
+
 unique_ptr<HTTPResponse> HTTPRequestSession::Request(BaseRequest &request) {
-	auto client = TakeIdleClient(request);
+	auto client = pool->Take(request);
+	if (client) {
+		// a reused client is configured for the request it serves now, as a new one is
+		client->Initialize(request.params);
+	}
 	auto response = request.params.http_util.Request(request, client);
 	if (client && response && !response->HasRequestError() &&
 	    request.params.http_util.GetTransportReusePolicy() != HTTPTransportReusePolicy::EPHEMERAL) {
-		ReturnClient(std::move(client));
+		pool->Return(std::move(client));
 	}
 	return response;
 }
 
 void HTTPRequestSession::InvalidateConnections() noexcept {
-	lock_guard<mutex> guard(client_lock);
-	idle_clients.clear();
+	pool->Clear();
 }
 
 } // namespace httpfs_stable

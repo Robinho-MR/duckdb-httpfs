@@ -108,6 +108,7 @@ public:
 	//! S3 is object storage so directories effectively always exist
 	bool DirectoryExists(const string &directory, optional_ptr<FileOpener> opener = nullptr) override;
 	vector<OpenFileInfo> Glob(const string &path, FileOpener *opener) override;
+	unique_ptr<GlobIterator> GlobLazily(const string &path, FileOpener *opener) override;
 	bool ListFiles(const string &directory, const std::function<void(OpenFileInfo &info, bool is_dir)> &callback,
 	               optional_ptr<FileOpener> opener) override;
 

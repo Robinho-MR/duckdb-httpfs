@@ -135,6 +135,21 @@ void CreateS3SecretFunctions::CreateS3SecretFromConfig(cxx::SecretFunction::Crea
 	secret->WriteTo(create_input.GetOutput(), create_input.GetContext().GetFactory());
 }
 
+static bool CredentialMaterialChanged(const cxx::Secret &old_secret, const KeyValueSecret &new_secret) {
+	for (const auto key : S3SecretConfig::CredentialMaterialKeys()) {
+		auto old_value = old_secret.GetValue(key);
+		auto entry = new_secret.secret_map.find(key);
+		auto new_has_value = entry != new_secret.secret_map.end();
+		if (old_value.has_value() != new_has_value) {
+			return true;
+		}
+		if (old_value && Value::FromCxx(*old_value).ToString() != entry->second.ToString()) {
+			return true;
+		}
+	}
+	return false;
+}
+
 bool CreateS3SecretFunctions::TryRefreshS3Secret(cxx::Context &context, const cxx::Secret &secret_to_refresh) {
 	auto refresh_value = secret_to_refresh.GetValue("refresh_info");
 	if (!refresh_value) {
@@ -157,11 +172,25 @@ bool CreateS3SecretFunctions::TryRefreshS3Secret(cxx::Context &context, const cx
 		auto output = cxx::Secret::Create(factory);
 		output.SetType(input.type).SetProvider(input.provider).SetName(input.name);
 		output.SetStorage(secret_to_refresh.GetStorage()).SetPersistType(secret_to_refresh.GetPersistType());
-		built->WriteTo(output, factory);
+		// the engine runs the create function with the refresh options, as for any secret
+		output.ClearScopes();
+		for (auto &scope : input.scope) {
+			output.AddScope(scope);
+		}
+		for (auto &option : input.options) {
+			output.SetValue(option.first, option.second.ToCxx(factory));
+		}
 		context.CreateSecret(output, cxx::SecretOnConflict::REPLACE);
+		if (CredentialMaterialChanged(secret_to_refresh, *built)) {
+			auto entry = built->secret_map.find("key_id");
+			auto key_id = entry == built->secret_map.end() ? Value() : entry->second;
+			context.Log(cxx::LogLevel::LOG_INFO,
+			            StringUtil::Format("Successfully refreshed secret: \"%s\", new key_id: %s",
+			                               secret_to_refresh.GetName(), key_id.ToString()));
+		}
 		return true;
 	} catch (std::exception &ex) {
-		throw InvalidInputException("Exception thrown while trying to refresh secret %s. To fix this, please "
+		throw InvalidInputException("Exception thrown while trying to refresh secret \"%s\". To fix this, please "
 		                            "recreate or remove the secret and try again. Error: '%s'",
 		                            secret_to_refresh.GetName(), ex.what());
 	}

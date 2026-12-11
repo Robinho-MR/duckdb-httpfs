@@ -69,9 +69,24 @@ struct HTTPRequestSnapshotPublication {
 	bool published;
 };
 
+//! The clients that finished a request and can serve the next one to the same origin, shared by every session of a
+//! database
+class HTTPTransportPool {
+public:
+	unique_ptr<HTTPClient> Take(const BaseRequest &request);
+	void Return(unique_ptr<HTTPClient> client);
+	void Clear() noexcept;
+
+private:
+	static constexpr idx_t MAX_IDLE_CLIENTS = 64;
+
+	mutex lock;
+	vector<unique_ptr<HTTPClient>> idle_clients;
+};
+
 class HTTPRequestSession {
 public:
-	explicit HTTPRequestSession(shared_ptr<const HTTPRequestSnapshot> snapshot_p);
+	HTTPRequestSession(shared_ptr<const HTTPRequestSnapshot> snapshot_p, shared_ptr<HTTPTransportPool> pool_p);
 
 public:
 	static shared_ptr<HTTPRequestSession> Create(optional_ptr<FileOpener> opener, optional_ptr<FileOpenerInfo> info);
@@ -84,16 +99,9 @@ public:
 	void InvalidateConnections() noexcept;
 
 private:
-	unique_ptr<HTTPClient> TakeIdleClient(const BaseRequest &request) DUCKDB_EXCLUDES(client_lock);
-	void ReturnClient(unique_ptr<HTTPClient> client) DUCKDB_EXCLUDES(client_lock);
-
-private:
 	mutable annotated_mutex lock;
 	shared_ptr<const HTTPRequestSnapshot> current_snapshot DUCKDB_GUARDED_BY(lock);
-	//! Clients that finished a request and can serve the next one to the same origin
-	mutex client_lock;
-	vector<unique_ptr<HTTPClient>> idle_clients DUCKDB_GUARDED_BY(client_lock);
-	static constexpr idx_t MAX_IDLE_CLIENTS = 16;
+	shared_ptr<HTTPTransportPool> pool;
 };
 
 } // namespace httpfs_stable

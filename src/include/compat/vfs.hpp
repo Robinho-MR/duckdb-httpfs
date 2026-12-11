@@ -123,6 +123,30 @@ public:
 };
 
 //! The operations a file system of the extension implements; the virtual file system adaptor calls them
+//! The matches of a glob, produced batch by batch
+class GlobIterator {
+public:
+	virtual ~GlobIterator() = default;
+	//! Adds the next batch of matches to `batch`; returns whether another batch may follow
+	virtual bool Next(vector<OpenFileInfo> &batch, FileOpener *opener) = 0;
+};
+
+//! A glob that resolved everything at once
+class EagerGlobIterator final : public GlobIterator {
+public:
+	explicit EagerGlobIterator(vector<OpenFileInfo> files_p) : files(std::move(files_p)) {
+	}
+
+	bool Next(vector<OpenFileInfo> &batch, FileOpener *) override {
+		batch = std::move(files);
+		files.clear();
+		return false;
+	}
+
+private:
+	vector<OpenFileInfo> files;
+};
+
 class BaseFileSystem {
 public:
 	virtual ~BaseFileSystem() = default;
@@ -144,6 +168,10 @@ public:
 	virtual unique_ptr<FileHandle> OpenFileExtended(const OpenFileInfo &file, FileOpenFlags flags,
 	                                                optional_ptr<FileOpener> opener) = 0;
 	virtual vector<OpenFileInfo> Glob(const string &path, FileOpener *opener = nullptr) = 0;
+	//! Resolves a glob batch by batch, as far as the caller reads
+	virtual unique_ptr<GlobIterator> GlobLazily(const string &path, FileOpener *opener = nullptr) {
+		return make_uniq<EagerGlobIterator>(Glob(path, opener));
+	}
 
 	virtual void Read(FileHandle &handle, void *buffer, int64_t nr_bytes, idx_t location) = 0;
 	virtual int64_t Read(FileHandle &handle, void *buffer, int64_t nr_bytes) = 0;
