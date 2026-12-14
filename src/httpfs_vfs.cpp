@@ -25,12 +25,18 @@ FileHandle &HandleOf(cxx::VirtualFile &file) {
 //! entries the operation recorded to the engine at its end
 class OperationScope {
 public:
-	explicit OperationScope(cxx::VirtualFileSystem::Info &info) {
+	explicit OperationScope(cxx::VirtualFileSystem::Info &info, bool require_client = false) {
 		auto context = info.TryGetContext();
+		if (!context && require_client) {
+			return;
+		}
 		opener = make_uniq<FileOpener>(context ? *context : info.GetDatabaseContext());
 		active = make_uniq<ActiveOpener::Scope>(*opener);
 	}
 	~OperationScope() {
+		if (!opener) {
+			return;
+		}
 		try {
 			opener->GetLogger()->Flush(opener->context);
 		} catch (...) { // NOLINT: nothing to do about a log that cannot be written
@@ -248,7 +254,7 @@ bool ClaimCallback(cxx::VirtualFileSystem::Info &info, std::string_view path) {
 
 idx_t FileReadAtCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file, void *buffer, idx_t size,
                          idx_t location) {
-	OperationScope scope(info);
+	OperationScope scope(info, true);
 	auto &handle = HandleOf(file);
 	auto &fs = FileSystemOf(info);
 	auto length = NumericCast<idx_t>(fs.GetFileSize(handle));
@@ -262,20 +268,20 @@ idx_t FileReadAtCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &f
 
 idx_t FileWriteAtCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file, const void *buffer, idx_t size,
                           idx_t location) {
-	OperationScope scope(info);
+	OperationScope scope(info, true);
 	FileSystemOf(info).Write(HandleOf(file), const_cast<void *>(buffer), NumericCast<int64_t>(size), location);
 	return size;
 }
 
 cxx::FileMetadata FileStatCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file) {
-	OperationScope scope(info);
+	OperationScope scope(info, true);
 	auto metadata = cxx::FileMetadata::Create();
 	WriteStat(metadata, FileSystemOf(info).Stats(HandleOf(file)));
 	return metadata;
 }
 
 void FileSyncCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file) {
-	OperationScope scope(info);
+	OperationScope scope(info, true);
 	FileSystemOf(info).FileSync(HandleOf(file));
 }
 
@@ -284,7 +290,7 @@ void FileCloseCallback(cxx::VirtualFileSystem::Info &, cxx::VirtualFile &file) {
 }
 
 void FileAbortCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file) {
-	OperationScope scope(info);
+	OperationScope scope(info, true);
 	FileSystemOf(info).AbortFileWrite(HandleOf(file));
 }
 

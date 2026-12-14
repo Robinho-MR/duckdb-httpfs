@@ -9,10 +9,6 @@ inline namespace httpfs_stable {
 
 namespace {
 
-//! The state of s3_enable_deprecated_url_parameters. NULL and true are reversible; only an explicit false locks it.
-enum class URLParametersState : uint8_t { DEFAULT, ENABLED, DISABLED };
-std::atomic<uint8_t> url_parameters_state {static_cast<uint8_t>(URLParametersState::DEFAULT)};
-
 constexpr const char *URL_PARAMETERS_OPTION = "s3_enable_deprecated_url_parameters";
 constexpr uint64_t BLOCK_SIZE = 262144;
 
@@ -162,17 +158,22 @@ static void SetS3URLStyle(cxx::CustomOption::UpdateInput &input) {
 	}
 }
 
+//! The value of s3_enable_deprecated_url_parameters: NULL until set. NULL and true are reversible; only an explicit
+//! false locks it.
+static optional<bool> ReadURLParameters(cxx::Context &context) {
+	auto option = context.GetConfig().TryGetOption(URL_PARAMETERS_OPTION);
+	if (!option || option->value.IsNull()) {
+		return std::nullopt;
+	}
+	return option->value.Get<bool>();
+}
+
 static void SetURLParameters(cxx::CustomOption::UpdateInput &input) {
 	auto value = input.GetValue();
-	const auto next = value.IsNull()      ? URLParametersState::DEFAULT
-	                  : value.Get<bool>() ? URLParametersState::ENABLED
-	                                      : URLParametersState::DISABLED;
-	auto current = url_parameters_state.load();
-	do {
-		if (current == static_cast<uint8_t>(URLParametersState::DISABLED) && next != URLParametersState::DISABLED) {
-			throw InvalidInputException("%s cannot be changed after being explicitly disabled", URL_PARAMETERS_OPTION);
-		}
-	} while (!url_parameters_state.compare_exchange_weak(current, static_cast<uint8_t>(next)));
+	auto current = ReadURLParameters(input.GetContext());
+	if (current && !*current && (value.IsNull() || value.Get<bool>())) {
+		throw InvalidInputException("%s cannot be changed after being explicitly disabled", URL_PARAMETERS_OPTION);
+	}
 }
 
 static void SetURLSchemeAliases(cxx::CustomOption::UpdateInput &input) {
@@ -299,10 +300,10 @@ static bool EnvironmentBoolean(const char *name, bool fallback) {
 
 void S3Settings::Register(cxx::Extension &extension, cxx::Factory &factory) {
 	OptionRegistrar options(extension, factory);
-	options.Boolean(URL_PARAMETERS_OPTION,
-	                "Enable deprecated S3 URL parameters. NULL disables them by default; false permanently disables "
-	                "them for this database instance.",
-	                false, SetURLParameters, cxx::SettingScope::GLOBAL);
+	options.NullableBoolean(URL_PARAMETERS_OPTION,
+	                        "Enable deprecated S3 URL parameters. NULL disables them by default; false permanently "
+	                        "disables them for this database instance.",
+	                        SetURLParameters, cxx::SettingScope::GLOBAL);
 	// Superseded by the matching secret keys; their defaults come from the AWS environment
 	options.Deprecated().Varchar("s3_region", "S3 Region",
 	                             EnvironmentValue({AWSEnvironmentCredentialsProvider::DEFAULT_REGION_ENV_VAR,
@@ -353,8 +354,12 @@ void S3Settings::Register(cxx::Extension &extension, cxx::Factory &factory) {
 	                true);
 }
 
-bool S3Settings::URLParametersEnabled(optional_ptr<FileOpener>) {
-	return url_parameters_state.load() == static_cast<uint8_t>(URLParametersState::ENABLED);
+bool S3Settings::URLParametersEnabled(optional_ptr<FileOpener> opener) {
+	if (!opener) {
+		return false;
+	}
+	auto value = ReadURLParameters(opener->context);
+	return value && *value;
 }
 
 string S3Settings::LegacyURLBehaviorHint() {

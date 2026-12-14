@@ -57,28 +57,12 @@ struct FileSystemLogType {
 	static string ConstructLogMessage(const string &fs, const string &path, const string &op);
 };
 
-//! Records an operation on a file, as the FileSystem log type
-template <class HANDLE>
-void LogFileSystemOperation(const HANDLE &handle, const char *op) {
-	if (handle.logger && handle.logger->ShouldLog(FileSystemLogType::NAME, FileSystemLogType::LEVEL)) {
-		handle.logger->WriteLog(FileSystemLogType::NAME, FileSystemLogType::LEVEL,
-		                        FileSystemLogType::ConstructLogMessage(handle.file_system.GetName(), handle.path, op));
-	}
-}
-
-template <class HANDLE>
-void LogFileSystemOperation(const HANDLE &handle, const char *op, int64_t bytes, idx_t pos) {
-	if (handle.logger && handle.logger->ShouldLog(FileSystemLogType::NAME, FileSystemLogType::LEVEL)) {
-		handle.logger->WriteLog(
-		    FileSystemLogType::NAME, FileSystemLogType::LEVEL,
-		    FileSystemLogType::ConstructLogMessage(handle.file_system.GetName(), handle.path, op, bytes, pos));
-	}
-}
-
-#define DUCKDB_LOG_FILE_SYSTEM_OPEN(handle)              duckdb::LogFileSystemOperation(handle, "OPEN")
-#define DUCKDB_LOG_FILE_SYSTEM_READ(handle, bytes, pos)  duckdb::LogFileSystemOperation(handle, "READ", bytes, pos)
-#define DUCKDB_LOG_FILE_SYSTEM_WRITE(handle, bytes, pos) duckdb::LogFileSystemOperation(handle, "WRITE", bytes, pos)
-#define DUCKDB_LOG_FILE_SYSTEM_CLOSE(handle)             duckdb::LogFileSystemOperation(handle, "CLOSE")
+//! The engine logs the operations of every file of a virtual file system as the FileSystem log type, so the
+//! operations of the file systems beneath it record nothing of their own
+#define DUCKDB_LOG_FILE_SYSTEM_OPEN(handle)              ((void)0)
+#define DUCKDB_LOG_FILE_SYSTEM_READ(handle, bytes, pos)  ((void)0)
+#define DUCKDB_LOG_FILE_SYSTEM_WRITE(handle, bytes, pos) ((void)0)
+#define DUCKDB_LOG_FILE_SYSTEM_CLOSE(handle)             ((void)0)
 
 //! Base of the log types of the extension
 class LogType {

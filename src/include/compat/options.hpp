@@ -34,6 +34,11 @@ public:
 		option.SetDefaultValue(cxx::Value::Create(factory, default_value));
 		Finish(option, callback, scope);
 	}
+	//! A BOOLEAN option that reads as NULL until it is set
+	void NullableBoolean(const char *name, const char *description, Callback callback, cxx::SettingScope scope) {
+		auto option = Start(name, description, "BOOLEAN");
+		Finish(option, callback, scope);
+	}
 	void UBigInt(const char *name, const char *description, uint64_t default_value, Callback callback = nullptr,
 	             cxx::SettingScope scope = cxx::SettingScope::DEFAULT) {
 		auto option = Start(name, description, "UBIGINT");
