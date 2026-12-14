@@ -17,6 +17,17 @@ public:
 		return factory;
 	}
 
+	//! The next option declared is superseded by a secret key
+	OptionRegistrar &Deprecated() {
+		next_deprecated = true;
+		return *this;
+	}
+	//! The next option declared is for debugging only
+	OptionRegistrar &Debug() {
+		next_debug = true;
+		return *this;
+	}
+
 	void Boolean(const char *name, const char *description, bool default_value, Callback callback = nullptr,
 	             cxx::SettingScope scope = cxx::SettingScope::DEFAULT) {
 		auto option = Start(name, description, "BOOLEAN");
@@ -66,6 +77,9 @@ private:
 		if (callback) {
 			option.SetUpdateCallback(callback);
 		}
+		option.SetDeprecated(next_deprecated).SetDebug(next_debug);
+		next_deprecated = false;
+		next_debug = false;
 		if (scope == cxx::SettingScope::GLOBAL) {
 			option.SetSupportsScope(cxx::SettingScope::SESSION, false);
 			option.SetDefaultScope(cxx::SettingScope::GLOBAL);
@@ -75,6 +89,8 @@ private:
 
 	cxx::Extension &extension;
 	cxx::Factory &factory;
+	bool next_deprecated = false;
+	bool next_debug = false;
 };
 
 } // namespace httpfs_stable

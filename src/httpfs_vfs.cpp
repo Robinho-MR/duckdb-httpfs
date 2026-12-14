@@ -231,17 +231,24 @@ void CreateDirectoryCallback(cxx::VirtualFileSystem::Info &, std::string_view) {
 }
 
 bool ClaimCallback(cxx::VirtualFileSystem::Info &info, std::string_view path) {
-	auto context = info.TryGetContext();
-	if (context) {
-		// reading the aliases refreshes what the claim of a path without a client falls back to
-		FileOpener opener(*context);
-		S3UrlScheme::GetAliasPrefixes(&opener);
+	auto &fs = FileSystemOf(info);
+	string path_string(path);
+	if (S3UrlScheme::TryMatch(path_string)) {
+		return true;
 	}
-	return FileSystemOf(info).CanHandleFile(string(path));
+	if (path_string.find("://") == string::npos) {
+		return false;
+	}
+	// a scheme of no built-in store can only be an alias: read them to refresh what the claim goes by
+	auto context = info.TryGetContext();
+	FileOpener opener(context ? *context : info.GetDatabaseContext());
+	S3UrlScheme::GetAliasPrefixes(&opener);
+	return fs.CanHandleFile(path_string);
 }
 
 idx_t FileReadAtCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file, void *buffer, idx_t size,
                          idx_t location) {
+	OperationScope scope(info);
 	auto &handle = HandleOf(file);
 	auto &fs = FileSystemOf(info);
 	auto length = NumericCast<idx_t>(fs.GetFileSize(handle));
@@ -255,17 +262,20 @@ idx_t FileReadAtCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &f
 
 idx_t FileWriteAtCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file, const void *buffer, idx_t size,
                           idx_t location) {
+	OperationScope scope(info);
 	FileSystemOf(info).Write(HandleOf(file), const_cast<void *>(buffer), NumericCast<int64_t>(size), location);
 	return size;
 }
 
 cxx::FileMetadata FileStatCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file) {
+	OperationScope scope(info);
 	auto metadata = cxx::FileMetadata::Create();
 	WriteStat(metadata, FileSystemOf(info).Stats(HandleOf(file)));
 	return metadata;
 }
 
 void FileSyncCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file) {
+	OperationScope scope(info);
 	FileSystemOf(info).FileSync(HandleOf(file));
 }
 
@@ -274,6 +284,7 @@ void FileCloseCallback(cxx::VirtualFileSystem::Info &, cxx::VirtualFile &file) {
 }
 
 void FileAbortCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file) {
+	OperationScope scope(info);
 	FileSystemOf(info).AbortFileWrite(HandleOf(file));
 }
 

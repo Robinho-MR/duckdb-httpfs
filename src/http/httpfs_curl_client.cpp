@@ -209,6 +209,10 @@ private:
 				return;
 			}
 			client.ca_cert_bundle = params.ca_cert_bundle;
+			// an http request can be redirected to https, which needs the bundle - but a plain http request does not
+			if (!client.ca_cert_bundle && params.ca_cert_error && HTTPFSUtil::IsSecureConnection(client.GetBaseUrl())) {
+				std::rethrow_exception(params.ca_cert_error);
+			}
 		}
 
 		static void ConfigureCredentials(HTTPFSCurlClient &client, const HTTPFSParams &params) {

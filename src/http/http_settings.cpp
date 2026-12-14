@@ -19,7 +19,7 @@ static void UpdateCACertFile(cxx::CustomOption::UpdateInput &input) {
 	}
 	input.SetValue(cxx::Value::Create(
 	    input.GetContext().GetFactory(),
-	    cxx::varchar_t(input.GetContext().GetFileSystem().Expand(string(text.data(), text.size())).c_str())));
+	    cxx::varchar_t(input.GetContext().GetFileSystem().Canonicalize(string(text.data(), text.size())).c_str())));
 }
 
 static void UpdateClientImplementation(cxx::CustomOption::UpdateInput &input) {
@@ -33,6 +33,11 @@ static void UpdateClientImplementation(cxx::CustomOption::UpdateInput &input) {
 		throw InvalidInputException(
 		    "Unsupported option for httpfs_client_implementation, only `curl`, `httplib` and `default` are currently "
 		    "supported");
+	}
+	if (implementation == "httplib") {
+		input.GetContext().Log(cxx::LogLevel::LOG_WARNING,
+		                       "The 'httplib' client implementation is deprecated and will be removed in a future "
+		                       "release; use 'curl' (the default) instead.");
 	}
 }
 
@@ -68,13 +73,13 @@ void HTTPSettings::Register(cxx::Extension &extension, cxx::Factory &factory) {
 	options.Boolean("auto_fallback_to_full_download",
 	                "Allows automatically falling back to full file downloads when possible.", true);
 	options.Boolean("allow_asterisks_in_http_paths", "Allow '*' character in URLs users can query", false);
-	options.Boolean("enable_curl_server_cert_verification",
-	                "Enable server side certificate verification for CURL backend.", true);
+	options.Deprecated().Boolean("enable_curl_server_cert_verification",
+	                             "Enable server side certificate verification for CURL backend.", true);
 	options.Boolean("enable_server_cert_verification", "Enable server side certificate verification.", false);
 	options.Varchar("ca_cert_file", "Path to a custom certificate file for self-signed certificates.", "",
 	                UpdateCACertFile);
-	options.Boolean("unsafe_disable_etag_checks", "Disable checks on ETag consistency", false);
-	options.UBigInt("hf_max_per_page", "Debug option to limit number of items returned in list requests", 0);
+	options.Debug().Boolean("unsafe_disable_etag_checks", "Disable checks on ETag consistency", false);
+	options.Debug().UBigInt("hf_max_per_page", "Debug option to limit number of items returned in list requests", 0);
 	options.Varchar("httpfs_client_implementation", "Select which HTTP client implementation is used", "default",
 	                UpdateClientImplementation, cxx::SettingScope::GLOBAL);
 	options.Boolean("httpfs_connection_caching", "Enable connection caching for HTTP requests", true, nullptr,

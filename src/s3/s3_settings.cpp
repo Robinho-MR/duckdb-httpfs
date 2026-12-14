@@ -304,34 +304,35 @@ void S3Settings::Register(cxx::Extension &extension, cxx::Factory &factory) {
 	                "them for this database instance.",
 	                false, SetURLParameters, cxx::SettingScope::GLOBAL);
 	// Superseded by the matching secret keys; their defaults come from the AWS environment
-	options.Varchar("s3_region", "S3 Region",
-	                EnvironmentValue({AWSEnvironmentCredentialsProvider::DEFAULT_REGION_ENV_VAR,
-	                                  AWSEnvironmentCredentialsProvider::REGION_ENV_VAR}));
-	options.Varchar("s3_access_key_id", "S3 Access Key ID",
-	                EnvironmentValue({AWSEnvironmentCredentialsProvider::ACCESS_KEY_ENV_VAR}));
-	options.Varchar("s3_secret_access_key", "S3 Access Key",
-	                EnvironmentValue({AWSEnvironmentCredentialsProvider::SECRET_KEY_ENV_VAR}));
-	options.Varchar("s3_session_token", "S3 Session Token",
-	                EnvironmentValue({AWSEnvironmentCredentialsProvider::SESSION_TOKEN_ENV_VAR}));
-	options.Varchar("s3_endpoint", "S3 Endpoint",
-	                EnvironmentValue({AWSEnvironmentCredentialsProvider::DUCKDB_ENDPOINT_ENV_VAR}));
-	options.Varchar("s3_url_style", "S3 URL style",
-	                EnvironmentValue({AWSEnvironmentCredentialsProvider::DUCKDB_URL_STYLE_ENV_VAR})
-	                    ? EnvironmentValue({AWSEnvironmentCredentialsProvider::DUCKDB_URL_STYLE_ENV_VAR})
-	                    : "vhost",
-	                SetS3URLStyle);
-	options.Boolean("s3_use_ssl", "S3 use SSL",
-	                EnvironmentBoolean(AWSEnvironmentCredentialsProvider::DUCKDB_USE_SSL_ENV_VAR, true));
+	options.Deprecated().Varchar("s3_region", "S3 Region",
+	                             EnvironmentValue({AWSEnvironmentCredentialsProvider::DEFAULT_REGION_ENV_VAR,
+	                                               AWSEnvironmentCredentialsProvider::REGION_ENV_VAR}));
+	options.Deprecated().Varchar("s3_access_key_id", "S3 Access Key ID",
+	                             EnvironmentValue({AWSEnvironmentCredentialsProvider::ACCESS_KEY_ENV_VAR}));
+	options.Deprecated().Varchar("s3_secret_access_key", "S3 Access Key",
+	                             EnvironmentValue({AWSEnvironmentCredentialsProvider::SECRET_KEY_ENV_VAR}));
+	options.Deprecated().Varchar("s3_session_token", "S3 Session Token",
+	                             EnvironmentValue({AWSEnvironmentCredentialsProvider::SESSION_TOKEN_ENV_VAR}));
+	options.Deprecated().Varchar("s3_endpoint", "S3 Endpoint",
+	                             EnvironmentValue({AWSEnvironmentCredentialsProvider::DUCKDB_ENDPOINT_ENV_VAR}));
+	options.Deprecated().Varchar("s3_url_style", "S3 URL style",
+	                             EnvironmentValue({AWSEnvironmentCredentialsProvider::DUCKDB_URL_STYLE_ENV_VAR})
+	                                 ? EnvironmentValue({AWSEnvironmentCredentialsProvider::DUCKDB_URL_STYLE_ENV_VAR})
+	                                 : "vhost",
+	                             SetS3URLStyle);
+	options.Deprecated().Boolean("s3_use_ssl", "S3 use SSL",
+	                             EnvironmentBoolean(AWSEnvironmentCredentialsProvider::DUCKDB_USE_SSL_ENV_VAR, true));
 	options.Boolean("s3_use_global_endpoint",
 	                "Address S3 buckets of unknown region through s3.amazonaws.com, which routes to their "
 	                "region and reports a wrong region in a way a browser can read",
 	                S3AuthConfig::USE_GLOBAL_ENDPOINT_DEFAULT);
-	options.Varchar("s3_kms_key_id", "S3 KMS Key ID",
-	                EnvironmentValue({AWSEnvironmentCredentialsProvider::DUCKDB_KMS_KEY_ID_ENV_VAR}));
-	options.Boolean("s3_url_compatibility_mode", "Disable Globs and Query Parameters on S3 URLs", false);
-	options.Boolean("s3_requester_pays", "S3 use requester pays mode",
-	                EnvironmentBoolean(AWSEnvironmentCredentialsProvider::DUCKDB_REQUESTER_PAYS_ENV_VAR, false));
-	options.Varchar("gcs_user_project", "GCS billing project for Requester Pays");
+	options.Deprecated().Varchar("s3_kms_key_id", "S3 KMS Key ID",
+	                             EnvironmentValue({AWSEnvironmentCredentialsProvider::DUCKDB_KMS_KEY_ID_ENV_VAR}));
+	options.Deprecated().Boolean("s3_url_compatibility_mode", "Disable Globs and Query Parameters on S3 URLs", false);
+	options.Deprecated().Boolean(
+	    "s3_requester_pays", "S3 use requester pays mode",
+	    EnvironmentBoolean(AWSEnvironmentCredentialsProvider::DUCKDB_REQUESTER_PAYS_ENV_VAR, false));
+	options.Deprecated().Varchar("gcs_user_project", "GCS billing project for Requester Pays");
 	options.VarcharList("s3_url_scheme_aliases",
 	                    "Additional URL schemes routed to the S3-compatible filesystem (e.g. ['oss', 'cos']). "
 	                    "Can only be set globally; secrets for aliased schemes need an explicit SCOPE.",

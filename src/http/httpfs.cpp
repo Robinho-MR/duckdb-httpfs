@@ -86,14 +86,12 @@ private:
 		return std::move(result);
 	}
 
-	//! The CA bundle is only needed for secure connections; a failure to read it is reported on first use
+	//! The CA bundle is only needed for secure connections; a failure to read it is reported when one is made
 	shared_ptr<const string> ResolveBundle() {
 		try {
 			return HTTPFSUtil::ResolveCertificateBundle(opener->context, result->ca_cert_file);
 		} catch (std::exception &) {
-			if (result->enable_curl_server_cert_verification && result->enable_server_cert_verification) {
-				throw;
-			}
+			result->ca_cert_error = std::current_exception();
 			return nullptr;
 		}
 	}

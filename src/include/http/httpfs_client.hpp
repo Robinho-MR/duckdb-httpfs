@@ -71,6 +71,8 @@ public:
 	bool enable_external_access = true;
 	//! The PEM bundle server certificates are verified against, read through the file system of the client
 	shared_ptr<const string> ca_cert_bundle;
+	//! Why the bundle could not be read, when it could not
+	std::exception_ptr ca_cert_error;
 	string bearer_token;
 	bool unsafe_disable_etag_checks {false};
 	bool s3_version_id_pinning {false};

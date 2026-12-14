@@ -299,7 +299,7 @@ void HTTPFSUtil::ThrowIfRequestError(const HTTPResponse &response, RequestType r
 		return;
 	}
 	auto &request_error = response.GetRequestError();
-	throw IOException("%s error for HTTP %s to '%s'", request_error.ToString(), GetRequestMethod(request_type),
+	throw IOException("%s error for HTTP %s to '%s'", request_error.GetMessage(), GetRequestMethod(request_type),
 	                  display_url);
 }
 
