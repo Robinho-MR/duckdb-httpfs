@@ -25,20 +25,26 @@ FileHandle &HandleOf(cxx::VirtualFile &file) {
 //! entries the operation recorded to the engine at its end
 class OperationScope {
 public:
-	explicit OperationScope(cxx::VirtualFileSystem::Info &info, bool require_client = false) {
+	explicit OperationScope(cxx::VirtualFileSystem::Info &info, bool require_client = false,
+	                        bool keep_entries_without_client = false) {
 		auto context = info.TryGetContext();
 		if (!context && require_client) {
 			return;
 		}
 		opener = make_uniq<FileOpener>(context ? *context : info.GetDatabaseContext());
 		active = make_uniq<ActiveOpener::Scope>(*opener);
+		keep_entries = keep_entries_without_client && !context;
 	}
 	~OperationScope() {
-		if (!opener) {
+		// the entries of a file operation without a client are handed over when the query of the file ends
+		if (!opener || keep_entries) {
 			return;
 		}
 		try {
 			opener->GetLogger()->Flush(opener->context);
+			if (file_logger) {
+				file_logger->Flush(opener->context);
+			}
 		} catch (...) { // NOLINT: nothing to do about a log that cannot be written
 		}
 	}
@@ -47,9 +53,16 @@ public:
 		return *opener;
 	}
 
+	//! The requests of a file log to the logger it was opened with: hand those entries over with the operation's
+	void FlushFileLog(const FileHandle &handle) {
+		file_logger = handle.logger;
+	}
+
 private:
 	unique_ptr<FileOpener> opener;
 	unique_ptr<ActiveOpener::Scope> active;
+	bool keep_entries = false;
+	shared_ptr<Logger> file_logger;
 };
 
 string ReadText(const cxx::Value &value) {
@@ -256,6 +269,7 @@ idx_t FileReadAtCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &f
                          idx_t location) {
 	OperationScope scope(info, true);
 	auto &handle = HandleOf(file);
+	scope.FlushFileLog(handle);
 	auto &fs = FileSystemOf(info);
 	auto length = NumericCast<idx_t>(fs.GetFileSize(handle));
 	if (location >= length) {
@@ -268,7 +282,8 @@ idx_t FileReadAtCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &f
 
 idx_t FileWriteAtCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file, const void *buffer, idx_t size,
                           idx_t location) {
-	OperationScope scope(info, true);
+	OperationScope scope(info, false, true);
+	scope.FlushFileLog(HandleOf(file));
 	FileSystemOf(info).Write(HandleOf(file), const_cast<void *>(buffer), NumericCast<int64_t>(size), location);
 	return size;
 }
@@ -285,12 +300,14 @@ void FileSyncCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file
 	FileSystemOf(info).FileSync(HandleOf(file));
 }
 
-void FileCloseCallback(cxx::VirtualFileSystem::Info &, cxx::VirtualFile &file) {
+void FileCloseCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file) {
+	// closing an upload sends its last requests
+	OperationScope scope(info, false, true);
 	HandleOf(file).Close();
 }
 
 void FileAbortCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file) {
-	OperationScope scope(info, true);
+	OperationScope scope(info, false, true);
 	FileSystemOf(info).AbortFileWrite(HandleOf(file));
 }
 

@@ -22,6 +22,12 @@ HTTPFSUtil &HTTPFSUtil::GetHTTPUtil(optional_ptr<FileOpener> opener) {
 	static HTTPFSCurlUtil ephemeral_util(false);
 	bool connection_caching = true;
 	FileOpener::TryGetCurrentSetting(opener, "httpfs_connection_caching", connection_caching);
+	// the deprecated httplib implementation never takes part in the shared connection pool
+	string client_implementation;
+	if (FileOpener::TryGetCurrentSetting(opener, "httpfs_client_implementation", client_implementation) &&
+	    client_implementation == "httplib") {
+		connection_caching = false;
+	}
 	return connection_caching ? static_cast<HTTPFSUtil &>(caching_util) : static_cast<HTTPFSUtil &>(ephemeral_util);
 }
 

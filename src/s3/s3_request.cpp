@@ -365,12 +365,16 @@ static void VerifyCopySourceAccess(bool external_access_enabled, const S3AuthPar
 	if (external_access_enabled) {
 		return;
 	}
-	// The request path identifies the destination. With external access disabled no copy source is accessible.
+	// The request path identifies the destination. Also check access to each copy source.
+	auto opener = ActiveOpener::Get();
 	for (const auto header_name : {"x-amz-copy-source", "x-goog-copy-source"}) {
 		if (!headers.HasHeader(header_name)) {
 			continue;
 		}
 		auto source_path = S3Url::GetCopySourcePath(headers.GetHeaderValue(header_name), auth_params);
+		if (opener && opener->context.GetFileSystem().CanAccess(source_path)) {
+			continue;
+		}
 		throw PermissionException(
 		    "Cannot access S3 copy source \"%s\" - file system operations are disabled by configuration", source_path);
 	}
