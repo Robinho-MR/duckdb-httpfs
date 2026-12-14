@@ -24,7 +24,9 @@ DUCKDB_CPP_EXTENSION_ENTRYPOINT(duckdb::cxx::Extension &extension, duckdb::cxx::
 	duckdb::RegisterFileSystems(extension);
 
 	try {
-		extension.RegisterLogType(duckdb::HTTPFSInfoLogType::NAME, duckdb::cxx::LogLevel::LOG_INFO);
+		auto log_type = duckdb::cxx::LogType::Create(factory);
+		log_type.SetName(duckdb::HTTPFSInfoLogType::NAME).SetLevel(duckdb::cxx::LogLevel::LOG_INFO);
+		extension.Register(log_type);
 	} catch (std::exception &) {
 		// a database that loads the extension twice keeps the type it registered the first time
 	}
