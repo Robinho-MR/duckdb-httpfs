@@ -25,19 +25,27 @@ FileHandle &HandleOf(cxx::VirtualFile &file) {
 //! entries the operation recorded to the engine at its end
 class OperationScope {
 public:
-	explicit OperationScope(cxx::VirtualFileSystem::Info &info, bool require_client = false,
-	                        bool keep_entries_without_client = false) {
+	//! What an operation does without the context of a client
+	enum class Without { DATABASE_CONTEXT, NOTHING, ACCESS_CHECK_ONLY };
+
+	explicit OperationScope(cxx::VirtualFileSystem::Info &info, Without without = Without::DATABASE_CONTEXT) {
 		auto context = info.TryGetContext();
-		if (!context && require_client) {
+		if (!context && without != Without::DATABASE_CONTEXT) {
+			if (without == Without::ACCESS_CHECK_ONLY) {
+				// a file's last requests may name paths only the configuration of the database can judge
+				auto *info_ptr = &info;
+				access_check = [info_ptr](const string &path) {
+					return info_ptr->GetDatabaseContext().GetFileSystem().CanAccess(path);
+				};
+				access = make_uniq<ActiveAccessCheck::Scope>(access_check);
+			}
 			return;
 		}
 		opener = make_uniq<FileOpener>(context ? *context : info.GetDatabaseContext());
 		active = make_uniq<ActiveOpener::Scope>(*opener);
-		keep_entries = keep_entries_without_client && !context;
 	}
 	~OperationScope() {
-		// the entries of a file operation without a client are handed over when the query of the file ends
-		if (!opener || keep_entries) {
+		if (!opener) {
 			return;
 		}
 		try {
@@ -61,7 +69,8 @@ public:
 private:
 	unique_ptr<FileOpener> opener;
 	unique_ptr<ActiveOpener::Scope> active;
-	bool keep_entries = false;
+	ActiveAccessCheck::Check access_check;
+	unique_ptr<ActiveAccessCheck::Scope> access;
 	shared_ptr<Logger> file_logger;
 };
 
@@ -267,7 +276,7 @@ bool ClaimCallback(cxx::VirtualFileSystem::Info &info, std::string_view path) {
 
 idx_t FileReadAtCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file, void *buffer, idx_t size,
                          idx_t location) {
-	OperationScope scope(info, true);
+	OperationScope scope(info, OperationScope::Without::NOTHING);
 	auto &handle = HandleOf(file);
 	scope.FlushFileLog(handle);
 	auto &fs = FileSystemOf(info);
@@ -282,32 +291,32 @@ idx_t FileReadAtCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &f
 
 idx_t FileWriteAtCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file, const void *buffer, idx_t size,
                           idx_t location) {
-	OperationScope scope(info, false, true);
+	OperationScope scope(info, OperationScope::Without::ACCESS_CHECK_ONLY);
 	scope.FlushFileLog(HandleOf(file));
 	FileSystemOf(info).Write(HandleOf(file), const_cast<void *>(buffer), NumericCast<int64_t>(size), location);
 	return size;
 }
 
 cxx::FileMetadata FileStatCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file) {
-	OperationScope scope(info, true);
+	OperationScope scope(info, OperationScope::Without::NOTHING);
 	auto metadata = cxx::FileMetadata::Create();
 	WriteStat(metadata, FileSystemOf(info).Stats(HandleOf(file)));
 	return metadata;
 }
 
 void FileSyncCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file) {
-	OperationScope scope(info, true);
+	OperationScope scope(info, OperationScope::Without::NOTHING);
 	FileSystemOf(info).FileSync(HandleOf(file));
 }
 
 void FileCloseCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file) {
 	// closing an upload sends its last requests
-	OperationScope scope(info, false, true);
+	OperationScope scope(info, OperationScope::Without::ACCESS_CHECK_ONLY);
 	HandleOf(file).Close();
 }
 
 void FileAbortCallback(cxx::VirtualFileSystem::Info &info, cxx::VirtualFile &file) {
-	OperationScope scope(info, false, true);
+	OperationScope scope(info, OperationScope::Without::ACCESS_CHECK_ONLY);
 	FileSystemOf(info).AbortFileWrite(HandleOf(file));
 }
 

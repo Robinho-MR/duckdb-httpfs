@@ -375,6 +375,10 @@ static void VerifyCopySourceAccess(bool external_access_enabled, const S3AuthPar
 		if (opener && opener->context.GetFileSystem().CanAccess(source_path)) {
 			continue;
 		}
+		auto access_check = ActiveAccessCheck::Get();
+		if (!opener && access_check && (*access_check)(source_path)) {
+			continue;
+		}
 		throw PermissionException(
 		    "Cannot access S3 copy source \"%s\" - file system operations are disabled by configuration", source_path);
 	}

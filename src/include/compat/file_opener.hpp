@@ -140,5 +140,37 @@ private:
 	}
 };
 
+//! Whether the configuration lets the operation the current thread runs reach a path of its own accord, for the
+//! operations that have no context of a client to ask
+class ActiveAccessCheck {
+public:
+	using Check = std::function<bool(const string &)>;
+
+	static const Check *Get() {
+		return Slot();
+	}
+
+	class Scope {
+	public:
+		explicit Scope(const Check &check) : previous(Slot()) {
+			Slot() = &check;
+		}
+		~Scope() {
+			Slot() = previous;
+		}
+		Scope(const Scope &) = delete;
+		Scope &operator=(const Scope &) = delete;
+
+	private:
+		const Check *previous;
+	};
+
+private:
+	static const Check *&Slot() {
+		static thread_local const Check *slot = nullptr;
+		return slot;
+	}
+};
+
 } // namespace httpfs_stable
 } // namespace duckdb
