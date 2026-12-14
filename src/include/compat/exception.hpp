@@ -56,8 +56,9 @@ public:
 	}
 	HTTPException(const string &message, int status_code_p, string body_p, string reason_p,
 	              multimap<string, string> headers_p)
-	    : cxx::HTTPException(message), status_code(status_code_p), response_body(std::move(body_p)),
-	      reason(std::move(reason_p)), headers(std::move(headers_p)) {
+	    : cxx::HTTPException(WithResponse(message, status_code_p, body_p, reason_p, headers_p)),
+	      status_code(status_code_p), response_body(std::move(body_p)), reason(std::move(reason_p)),
+	      headers(std::move(headers_p)) {
 	}
 	template <class RESPONSE, typename... ARGS,
 	          typename = decltype(static_cast<int>(std::declval<RESPONSE &>().status))>
@@ -80,6 +81,19 @@ public:
 	}
 
 private:
+	//! The engine receives the response with the message: its first value of each header name
+	static cxx::HTTPException WithResponse(const string &message, int status_code, const string &body,
+	                                       const string &reason, const multimap<string, string> &headers) {
+		std::vector<std::pair<string, string>> first_values;
+		case_insensitive_set_t seen;
+		for (auto &header : headers) {
+			if (seen.insert(header.first).second) {
+				first_values.emplace_back(header.first, header.second);
+			}
+		}
+		return cxx::HTTPException::FromResponse(message, status_code, reason, body, first_values);
+	}
+
 	template <class HEADERS>
 	static multimap<string, string> ToMap(const HEADERS &source) {
 		multimap<string, string> result;
