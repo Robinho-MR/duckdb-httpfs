@@ -84,7 +84,8 @@ shared_ptr<Logger> Logger::Create(cxx::Context &context) {
 	if (FileOpener::TryGetSetting(context, "disabled_log_types", types)) {
 		result->disabled_types = ParseTypes(types);
 	}
-	if (result->enabled) {
+	// only a connection has queries to end
+	if (result->enabled && context.GetScope() == cxx::ContextScope::CONNECTION) {
 		auto &state = context.GetOrCreateState<LogFlushState>("httpfs_log_flush",
 		                                                      [](cxx::Context &) { return new LogFlushState(); });
 		state.Add(result);

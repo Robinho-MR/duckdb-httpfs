@@ -9,7 +9,7 @@ inline namespace httpfs_stable {
 
 using LogLevel = cxx::LogLevel;
 
-//! Entries are written by threads that have no client context (reads run without one), so they are buffered and
+//! Entries may be written by threads that have no client context (closes run without one), so they are buffered and
 //! handed to the engine at the next callback that has one, and when a query ends, which keeps the logger of an
 //! operation alive until then.
 class Logger {

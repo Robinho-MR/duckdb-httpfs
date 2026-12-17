@@ -79,9 +79,13 @@ public:
 		}
 	}
 
-	//! The state of the context, created with `create` when there is none
+	//! The state of the context, created with `create` when there is none. The context of the database instance holds
+	//! no states: it gets a fresh one each time.
 	template <class CREATE>
 	static shared_ptr<T> Get(cxx::Context &context, const char *key, CREATE &&create) {
+		if (context.GetScope() != cxx::ContextScope::CONNECTION) {
+			return create();
+		}
 		auto &holder = context.GetOrCreateState<SharedContextState<T>>(
 		    key, [&](cxx::Context &) { return new SharedContextState<T>(create()); });
 		return holder.value;

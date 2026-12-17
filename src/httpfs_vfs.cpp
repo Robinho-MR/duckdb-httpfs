@@ -21,6 +21,15 @@ FileHandle &HandleOf(cxx::VirtualFile &file) {
 	return file.As<FileHandle>();
 }
 
+//! The context of an operation: the client's, or else that of the database instance. Never null.
+cxx::Context &OperationContext(cxx::VirtualFileSystem::Info &info) {
+	auto context = info.TryGetContext();
+	if (!context) {
+		throw cxx::InternalException("a virtual file system operation without a context");
+	}
+	return *context;
+}
+
 //! Runs one operation of a client: gives the file system the client's settings and secrets, and hands the log
 //! entries the operation recorded to the engine at its end
 class OperationScope {
@@ -29,19 +38,19 @@ public:
 	enum class Without { DATABASE_CONTEXT, NOTHING, ACCESS_CHECK_ONLY };
 
 	explicit OperationScope(cxx::VirtualFileSystem::Info &info, Without without = Without::DATABASE_CONTEXT) {
-		auto context = info.TryGetContext();
-		if (!context && without != Without::DATABASE_CONTEXT) {
+		auto &context = OperationContext(info);
+		if (context.GetScope() != cxx::ContextScope::CONNECTION && without != Without::DATABASE_CONTEXT) {
 			if (without == Without::ACCESS_CHECK_ONLY) {
 				// a file's last requests may name paths only the configuration of the database can judge
-				auto *info_ptr = &info;
-				access_check = [info_ptr](const string &path) {
-					return info_ptr->GetDatabaseContext().GetFileSystem().CanAccess(path);
+				auto *context_ptr = &context;
+				access_check = [context_ptr](const string &path) {
+					return context_ptr->GetFileSystem().CanAccess(path);
 				};
 				access = make_uniq<ActiveAccessCheck::Scope>(access_check);
 			}
 			return;
 		}
-		opener = make_uniq<FileOpener>(context ? *context : info.GetDatabaseContext());
+		opener = make_uniq<FileOpener>(context);
 		active = make_uniq<ActiveOpener::Scope>(*opener);
 	}
 	~OperationScope() {
@@ -143,6 +152,7 @@ unique_ptr<cxx::VirtualFile> OpenCallback(cxx::VirtualFileSystem::OpenInput &inp
 	try {
 		handle = fs.OpenFile(file, flags, &scope.GetOpener());
 	} catch (HTTPException &ex) {
+		// open cannot see whether the caller wants no file rather than an error: the engine decides on FILE_NOT_FOUND
 		if (ex.GetStatusCode() == 404) {
 			throw FileNotFoundException("%s", ex.what());
 		}
@@ -268,8 +278,7 @@ bool ClaimCallback(cxx::VirtualFileSystem::Info &info, std::string_view path) {
 		return false;
 	}
 	// a scheme of no built-in store can only be an alias: read them to refresh what the claim goes by
-	auto context = info.TryGetContext();
-	FileOpener opener(context ? *context : info.GetDatabaseContext());
+	FileOpener opener(OperationContext(info));
 	S3UrlScheme::GetAliasPrefixes(&opener);
 	return fs.CanHandleFile(path_string);
 }
