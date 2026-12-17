@@ -158,6 +158,10 @@ private:
 		if (!headers.IsMap()) {
 			throw InvalidInputException("extra_http_headers must be a MAP(VARCHAR, VARCHAR)");
 		}
+		if (!headers.NullMapKeys().empty()) {
+			throw InvalidInputException("extra_http_headers value for \"%s\" must not be NULL",
+			                            headers.NullMapKeys()[0]);
+		}
 		for (const auto &entry : headers.MapEntries()) {
 			result->extra_headers[entry.first] = entry.second;
 		}

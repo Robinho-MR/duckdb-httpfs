@@ -14,6 +14,9 @@ Value Value::FromCxx(const cxx::Value &value) {
 		for (idx_t i = 0; i + 1 < value.GetChildCount(); i += 2) {
 			auto key = value.GetChild(i);
 			auto entry = value.GetChild(i + 1);
+			if (entry.IsNull()) {
+				result.null_map_keys.push_back(key.ToText());
+			}
 			result.map_entries.emplace_back(key.ToText(), entry.IsNull() ? string() : entry.ToText());
 		}
 		return result;

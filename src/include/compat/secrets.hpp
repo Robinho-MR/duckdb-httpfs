@@ -49,6 +49,10 @@ public:
 	const vector<std::pair<string, string>> &MapEntries() const {
 		return map_entries;
 	}
+	//! The keys of a map whose value is NULL (their entry holds the empty string)
+	const vector<string> &NullMapKeys() const {
+		return null_map_keys;
+	}
 	//! The value as text; NULL is the empty string
 	string ToString() const {
 		return text;
@@ -61,6 +65,7 @@ private:
 	Kind kind = Kind::NUL;
 	string text;
 	vector<std::pair<string, string>> map_entries;
+	vector<string> null_map_keys;
 };
 
 template <>
