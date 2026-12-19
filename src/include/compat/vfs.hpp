@@ -36,6 +36,9 @@ public:
 			case cxx::FileFlags::APPEND:
 				append = true;
 				break;
+			case cxx::FileFlags::NULL_IF_NOT_EXISTS:
+				null_if_not_exists = true;
+				break;
 			default:
 				break;
 			}
@@ -63,9 +66,8 @@ public:
 	bool OverwriteExistingFile() const {
 		return overwrite;
 	}
-	//! A missing file is reported by throwing, which the engine turns into "no file" for callers that asked for it
 	bool ReturnNullIfNotExists() const {
-		return false;
+		return null_if_not_exists;
 	}
 	FileCompressionType Compression() const {
 		return FileCompressionType::UNCOMPRESSED;
@@ -77,6 +79,7 @@ private:
 	bool create = false;
 	bool overwrite = false;
 	bool append = false;
+	bool null_if_not_exists = false;
 };
 
 struct FileMetadata {

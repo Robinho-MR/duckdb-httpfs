@@ -148,16 +148,7 @@ unique_ptr<cxx::VirtualFile> OpenCallback(cxx::VirtualFileSystem::OpenInput &inp
 	OpenFileInfo file {string(input.GetPath())};
 	file.extended_info = ReadHints(input.GetMetadata());
 	FileOpenFlags flags(input.GetFlags());
-	unique_ptr<FileHandle> handle;
-	try {
-		handle = fs.OpenFile(file, flags, &scope.GetOpener());
-	} catch (HTTPException &ex) {
-		// open cannot see whether the caller wants no file rather than an error: the engine decides on FILE_NOT_FOUND
-		if (ex.GetStatusCode() == 404) {
-			throw FileNotFoundException("%s", ex.what());
-		}
-		throw;
-	}
+	auto handle = fs.OpenFile(file, flags, &scope.GetOpener());
 	if (!handle) {
 		throw FileNotFoundException("Unable to open \"%s\": the file does not exist", file.path);
 	}
