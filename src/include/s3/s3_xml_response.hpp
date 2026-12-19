@@ -1,8 +1,9 @@
 #pragma once
 
-#include "duckdb/common/common.hpp"
+#include "compat/compat.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 enum class S3XMLResponseType : uint8_t { UNKNOWN, MULTIPART_INITIALIZATION, MULTIPART_COMPLETION, ERROR };
 
@@ -62,4 +63,5 @@ struct S3XMLWriter {
 	static string WriteCompleteMultipartUploadRequest(const vector<string> &etags);
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

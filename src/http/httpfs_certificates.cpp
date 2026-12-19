@@ -1,11 +1,9 @@
+#include "compat/compat.hpp"
 #include "http/httpfs_client.hpp"
-
-#include "duckdb/common/exception.hpp"
-#include "duckdb/common/file_system.hpp"
-#include "duckdb/common/string_util.hpp"
-#include "duckdb/main/database.hpp"
+#include "compat/state.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 // we statically compile in the TLS library, which means the cert file location of the build machine is the
 // place it would look. But not every distro has this file in the same location, so we search a
@@ -22,26 +20,38 @@ static constexpr const char *CERT_FILE_LOCATIONS[] = {
     // Alpine
     "/etc/ssl/cert.pem"};
 
-HTTPFSUtil::HTTPFSUtil(optional_ptr<DatabaseInstance> db_p) : db(db_p) {
-}
-
 bool HTTPFSUtil::IsSecureConnection(const string &proto_host_port) {
 	return StringUtil::StartsWith(StringUtil::Lower(proto_host_port), "https://");
 }
 
-static shared_ptr<const string> ReadCertificateBundle(FileSystem &fs, const string &path) {
-	auto handle = fs.OpenFile(path, FileFlags::FILE_FLAGS_READ);
-	auto size = NumericCast<idx_t>(handle->GetFileSize());
+static shared_ptr<const string> ReadCertificateBundle(cxx::FileSystem &fs, const string &path) {
+	auto handle = fs.OpenFile(path, {cxx::FileFlags::READ});
+	auto size = NumericCast<idx_t>(handle.Size());
 	auto bundle = make_shared_ptr<string>();
 	bundle->resize(size);
-	handle->Read(reinterpret_cast<void *>(const_cast<char *>(bundle->data())), size, 0);
+	idx_t read = 0;
+	while (read < size) {
+		auto chunk = handle.ReadAt(&(*bundle)[read], size - read, read);
+		if (chunk == 0) {
+			break;
+		}
+		read += chunk;
+	}
+	bundle->resize(read);
 	return bundle;
 }
 
-shared_ptr<const string> HTTPFSUtil::GetCertificateBundle(const string &ca_cert_file) {
-	if (!db) {
-		return nullptr;
-	}
+//! The bundles a connection has read
+struct CertificateCache : public SharedState {
+	mutex lock;
+	unordered_map<string, shared_ptr<const string>> bundles;
+};
+
+shared_ptr<const string> HTTPFSUtil::ResolveCertificateBundle(cxx::Context &context, const string &ca_cert_file) {
+	auto cache = SharedContextState<CertificateCache>::Get(context, "httpfs_certificates",
+	                                                       [] { return make_shared_ptr<CertificateCache>(); });
+	auto &certificate_lock = cache->lock;
+	auto &certificate_bundles = cache->bundles;
 	{
 		lock_guard<mutex> guard(certificate_lock);
 		auto entry = certificate_bundles.find(ca_cert_file);
@@ -49,7 +59,7 @@ shared_ptr<const string> HTTPFSUtil::GetCertificateBundle(const string &ca_cert_
 			return entry->second;
 		}
 	}
-	auto &fs = FileSystem::GetFileSystem(*db);
+	auto fs = context.GetFileSystem();
 	shared_ptr<const string> bundle;
 	if (!ca_cert_file.empty()) {
 		bundle = ReadCertificateBundle(fs, ca_cert_file);
@@ -59,8 +69,8 @@ shared_ptr<const string> HTTPFSUtil::GetCertificateBundle(const string &ca_cert_
 		for (auto location : CERT_FILE_LOCATIONS) {
 			bool exists;
 			try {
-				exists = fs.FileExists(location);
-			} catch (PermissionException &) {
+				exists = fs.Exists(location);
+			} catch (cxx::PermissionException &) {
 				refused.push_back(location);
 				continue;
 			}
@@ -81,4 +91,5 @@ shared_ptr<const string> HTTPFSUtil::GetCertificateBundle(const string &ca_cert_
 	return bundle;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

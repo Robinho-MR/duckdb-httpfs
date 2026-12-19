@@ -1,3 +1,4 @@
+#include "compat/compat.hpp"
 #include "s3/s3_upload_session.hpp"
 
 #include "s3/s3_request.hpp"
@@ -5,13 +6,10 @@
 #include "s3/s3_xml_response.hpp"
 #include "s3/s3fs.hpp"
 
-#include "duckdb/common/exception.hpp"
-#include "duckdb/common/limits.hpp"
-#include "duckdb/common/string_util.hpp"
-
 #include <cstring>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 namespace {
 
@@ -21,7 +19,7 @@ static bool IsSuccessfulStatus(HTTPStatusCode status) {
 }
 
 static ErrorData AddFailureContext(const ErrorData &error, const string &context) {
-	return ErrorData(Exception(error.ExtraInfo(), error.Type(), error.RawMessage() + "\n\n" + context));
+	return error.WithMessage(error.RawMessage() + "\n\n" + context);
 }
 
 } // namespace
@@ -71,8 +69,9 @@ void S3UploadSession::ThrowFailure(const FailureSnapshot &failure) {
 	if (!failure.abort_error) {
 		failure.primary_error->Throw();
 	}
-	throw Exception(failure.primary_error->ExtraInfo(), failure.primary_error->Type(),
-	                failure.primary_error->RawMessage() + "\n\nAdditionally, " + failure.abort_error->RawMessage());
+	failure.primary_error
+	    ->WithMessage(failure.primary_error->RawMessage() + "\n\nAdditionally, " + failure.abort_error->RawMessage())
+	    .Throw();
 }
 
 void S3UploadSession::BeginWriteOperation() DUCKDB_EXCLUDES(state_lock) {
@@ -247,21 +246,18 @@ shared_ptr<const ErrorData> S3UploadSession::AbortMultipartUpload(const string &
 			return nullptr;
 		}
 		auto status_error = ErrorData(GetStatusError(*response, request_result.context));
-		auto contextual_error = Exception(status_error.ExtraInfo(), status_error.Type(),
-		                                  "Failed to abort S3 multipart upload: " + status_error.RawMessage());
-		return make_shared_ptr<const ErrorData>(contextual_error);
+		return make_shared_ptr<const ErrorData>(
+		    status_error.WithMessage("Failed to abort S3 multipart upload: " + status_error.RawMessage()));
 	} catch (std::exception &ex) {
 		ErrorData error(ex);
 		auto message = StringUtil::Format("Failed to abort S3 multipart upload for \"%s\": %s", GetDisplayPath(),
 		                                  error.RawMessage());
-		auto contextual_error = Exception(error.ExtraInfo(), error.Type(), message);
-		return make_shared_ptr<const ErrorData>(contextual_error);
+		return make_shared_ptr<const ErrorData>(error.WithMessage(message));
 	}
 }
 
 unique_ptr<S3UploadSession::BufferedPart> S3UploadSession::AllocateBufferedPart(idx_t capacity) {
-	auto buffer = s3fs.get().GetBufferManager().Allocate(MemoryTag::EXTENSION, capacity);
-	return make_uniq<BufferedPart>(std::move(buffer), capacity);
+	return make_uniq<BufferedPart>(AllocatedData(capacity), capacity);
 }
 
 idx_t S3UploadSession::AppendToBufferedPart(BufferedPart &buffered_part_p, const_data_ptr_t data, idx_t size) {
@@ -687,4 +683,5 @@ bool S3UploadSession::Abort() {
 	return true;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

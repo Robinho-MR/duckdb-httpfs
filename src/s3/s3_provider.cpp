@@ -1,19 +1,13 @@
+#include "compat/compat.hpp"
 #include "s3/s3_provider.hpp"
 
 #include "s3/s3_auth.hpp"
 #include "http/httpfs.hpp"
 
-#include "duckdb/common/string_util.hpp"
-#include "duckdb/common/http_util.hpp"
-#include "duckdb/common/limits.hpp"
-#include "duckdb/common/types/value.hpp"
-#include "duckdb/main/config.hpp"
-#include "duckdb/main/extension_entries.hpp"
-#include "duckdb/main/secret/secret.hpp"
-
 #include <algorithm>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 const char *S3Provider::GetVersionParameterName(HTTPObjectVersionType type) {
 	switch (type) {
@@ -107,7 +101,7 @@ HTTPObjectVersion S3Provider::ReadObjectVersion(const ExtendedOpenFileInfo &info
 		auto name = GetVersionParameterName(type);
 		auto entry = info.options.find(name);
 		if (entry != info.options.end()) {
-			versions.emplace(name, entry->second.ToString());
+			versions.emplace(name, entry->second);
 		}
 	}
 	return ParseObjectVersion(GetType(), versions);
@@ -152,8 +146,11 @@ static bool SchemeIsReserved(const string &scheme) {
 		}
 	}
 	// Schemes core maps to an extension, so an alias cannot keep that extension from being autoloaded
-	for (const auto &entry : EXTENSION_FILE_PREFIXES) {
-		if (prefix == entry.name) {
+	static constexpr const char *EXTENSION_FILE_PREFIXES[] = {"http://",  "https://", "s3://",    "s3a://",
+	                                                          "s3n://",   "gcs://",   "gs://",    "r2://",
+	                                                          "azure://", "az://",    "abfss://", "hf://"};
+	for (const auto entry : EXTENSION_FILE_PREFIXES) {
+		if (prefix == entry) {
 			return true;
 		}
 	}
@@ -175,21 +172,14 @@ static bool SchemeSyntaxIsValid(const string &scheme) {
 	return true;
 }
 
-Value S3UrlScheme::NormalizeAliases(const Value &aliases) {
-	vector<Value> normalized;
-	vector<string> seen;
-	if (aliases.IsNull()) {
-		return Value::LIST(LogicalType::VARCHAR, std::move(normalized));
-	}
-	for (auto &element : ListValue::GetChildren(aliases)) {
-		if (element.IsNull()) {
-			throw InvalidInputException("s3_url_scheme_aliases does not accept NULL elements");
-		}
-		auto alias = StringUtil::Lower(element.ToString());
+vector<string> S3UrlScheme::NormalizeAliases(const vector<string> &aliases) {
+	vector<string> normalized;
+	for (auto &element : aliases) {
+		auto alias = StringUtil::Lower(element);
 		StringUtil::Trim(alias);
 		if (!SchemeSyntaxIsValid(alias)) {
 			throw InvalidInputException("Invalid URL scheme alias '%s': provide bare scheme names such as 'oss'",
-			                            element.ToString());
+			                            element);
 		}
 		if (SchemeIsReserved(alias)) {
 			throw InvalidInputException(
@@ -197,34 +187,58 @@ Value S3UrlScheme::NormalizeAliases(const Value &aliases) {
 			    "'s3_url_scheme_aliases'",
 			    alias);
 		}
-		if (std::find(seen.begin(), seen.end(), alias) != seen.end()) {
+		if (std::find(normalized.begin(), normalized.end(), alias) != normalized.end()) {
 			continue;
 		}
-		seen.push_back(alias);
 		normalized.emplace_back(std::move(alias));
 	}
-	return Value::LIST(LogicalType::VARCHAR, std::move(normalized));
+	return normalized;
 }
 
-vector<string> S3UrlScheme::GetAliasPrefixes(const DBConfig &config) {
-	Value value;
-	if (!config.TryGetCurrentSetting("s3_url_scheme_aliases", value) || value.IsNull() ||
-	    value.type().id() != LogicalTypeId::LIST) {
-		return {};
-	}
+namespace {
+
+struct AliasCache {
+	mutex lock;
+	vector<string> prefixes;
+};
+
+AliasCache &GetAliasCache() {
+	static auto *cache = new AliasCache();
+	return *cache;
+}
+
+} // namespace
+
+vector<string> S3UrlScheme::GetCachedAliasPrefixes() {
+	auto &cache = GetAliasCache();
+	lock_guard<mutex> guard(cache.lock);
+	return cache.prefixes;
+}
+
+vector<string> S3UrlScheme::GetAliasPrefixes(optional_ptr<FileOpener> opener) {
 	vector<string> result;
-	for (auto &element : ListValue::GetChildren(value)) {
-		if (element.IsNull()) {
-			continue;
-		}
-		// Values that were stored without going through the setting callback are filtered here rather
-		// than trusted: a reserved scheme would otherwise hijack the filesystem that owns it
-		auto alias = StringUtil::Lower(element.ToString());
-		if (!SchemeSyntaxIsValid(alias) || SchemeIsReserved(alias)) {
-			continue;
-		}
-		result.push_back(alias + "://");
+	if (!opener) {
+		return result;
 	}
+	auto option = opener->context.GetConfig().TryGetOption("s3_url_scheme_aliases");
+	if (option && !option->value.IsNull()) {
+		for (idx_t i = 0; i < option->value.GetChildCount(); i++) {
+			auto element = option->value.GetChild(i);
+			if (element.IsNull()) {
+				continue;
+			}
+			// Values that were stored without going through the setting callback are filtered here rather
+			// than trusted: a reserved scheme would otherwise hijack the filesystem that owns it
+			auto alias = StringUtil::Lower(Value::FromCxx(element).ToString());
+			if (!SchemeSyntaxIsValid(alias) || SchemeIsReserved(alias)) {
+				continue;
+			}
+			result.push_back(alias + "://");
+		}
+	}
+	auto &cache = GetAliasCache();
+	lock_guard<mutex> guard(cache.lock);
+	cache.prefixes = result;
 	return result;
 }
 
@@ -308,15 +322,17 @@ vector<string> S3SecretConfig::DefaultSecretScope(const string &secret_type) {
 	throw InternalException("Unknown secret type found in httpfs extension: '%s'", secret_type);
 }
 
-void S3SecretConfig::SetSecretNamedParameters(const string &secret_type, CreateSecretFunction &function) {
+vector<std::pair<string, string>> S3SecretConfig::ExtraNamedParameters(const string &secret_type) {
 	if (secret_type == S3_SECRET_TYPE) {
-		function.named_parameters["sse_c_key"] = LogicalType::VARCHAR;
-	} else if (secret_type == R2_SECRET_TYPE) {
-		function.named_parameters["account_id"] = LogicalType::VARCHAR;
-	} else if (secret_type == GCS_SECRET_TYPE) {
-		function.named_parameters["bearer_token"] = LogicalType::VARCHAR;
-		function.named_parameters["user_project"] = LogicalType::VARCHAR;
+		return {{"sse_c_key", "VARCHAR"}};
 	}
+	if (secret_type == R2_SECRET_TYPE) {
+		return {{"account_id", "VARCHAR"}};
+	}
+	if (secret_type == GCS_SECRET_TYPE) {
+		return {{"bearer_token", "VARCHAR"}, {"user_project", "VARCHAR"}};
+	}
+	return {};
 }
 
 void S3SecretConfig::ApplySecretDefaults(const CreateSecretInput &input, KeyValueSecret &secret) {
@@ -327,15 +343,15 @@ void S3SecretConfig::ApplySecretDefaults(const CreateSecretInput &input, KeyValu
 	if (account_id == input.options.end()) {
 		return;
 	}
-	secret.secret_map["endpoint"] = account_id->second.ToString() + ".r2.cloudflarestorage.com";
-	secret.secret_map["url_style"] = "path";
+	secret.secret_map["endpoint"] = Value(account_id->second.ToString() + ".r2.cloudflarestorage.com");
+	secret.secret_map["url_style"] = Value("path");
 }
 
 bool S3SecretConfig::TryApplySecretOption(const CreateSecretInput &input, const string &name, const Value &value,
                                           KeyValueSecret &secret) {
 	if (name == "sse_c_key" && input.type == S3_SECRET_TYPE) {
 		auto sse_customer_key = S3SSECustomerKey::Create(value.ToString());
-		secret.secret_map["sse_c_key"] = sse_customer_key.GetKey();
+		secret.secret_map["sse_c_key"] = Value(sse_customer_key.GetKey());
 		secret.redact_keys.insert("sse_c_key");
 		return true;
 	}
@@ -343,12 +359,12 @@ bool S3SecretConfig::TryApplySecretOption(const CreateSecretInput &input, const 
 		return true;
 	}
 	if (name == "bearer_token" && input.type == GCS_SECRET_TYPE) {
-		secret.secret_map["bearer_token"] = value.ToString();
+		secret.secret_map["bearer_token"] = Value(value.ToString());
 		secret.redact_keys.insert("bearer_token");
 		return true;
 	}
 	if (name == "user_project" && input.type == GCS_SECRET_TYPE) {
-		secret.secret_map["user_project"] = value.ToString();
+		secret.secret_map["user_project"] = Value(value.ToString());
 		return true;
 	}
 	return false;
@@ -490,4 +506,5 @@ bool S3Provider::operator==(const S3Provider &other) const {
 	       profile == other.profile;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

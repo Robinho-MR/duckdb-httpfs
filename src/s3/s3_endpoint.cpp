@@ -1,8 +1,8 @@
+#include "compat/compat.hpp"
 #include "s3/s3_endpoint.hpp"
 
-#include "duckdb/common/string_util.hpp"
-
 namespace duckdb {
+inline namespace httpfs_stable {
 
 static bool IsValidIPv4Address(const string &address) {
 	idx_t component_count = 0;
@@ -275,4 +275,5 @@ void NormalizedS3Endpoint::SetHost(string host_p) {
 	is_ipv6 = false;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

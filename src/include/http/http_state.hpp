@@ -1,20 +1,14 @@
 #pragma once
 
-#include "http/http_metadata_cache.hpp"
+#include "compat/compat.hpp"
 
-#include "duckdb/common/allocator.hpp"
-#include "duckdb/common/file_opener.hpp"
-#include "duckdb/common/mutex.hpp"
-#include "duckdb/main/client_context.hpp"
-#include "duckdb/main/client_data.hpp"
-#include "duckdb/common/atomic.hpp"
-#include "duckdb/common/optional_ptr.hpp"
-#include "duckdb/main/client_context_state.hpp"
+#include "http/http_metadata_cache.hpp"
 
 #include <condition_variable>
 #include <functional>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 class CachedFileHandle;
 class CachedFileDownload;
@@ -237,7 +231,7 @@ struct HTTPStateCounters {
 	bool IsEmpty() const;
 };
 
-class HTTPState : public ClientContextState {
+class HTTPState : public SharedState {
 public:
 	//! Reset all counters and per-path state
 	void Reset();
@@ -253,12 +247,11 @@ public:
 	void EraseFileState(const string &path);
 
 	//! Helper functions to get the HTTP state
-	static shared_ptr<HTTPState> TryGetState(ClientContext &context);
-	static shared_ptr<HTTPState> TryGetState(Context &context);
+	static shared_ptr<HTTPState> TryGetState(cxx::Context &context);
 	static shared_ptr<HTTPState> TryGetState(optional_ptr<FileOpener> opener);
 
 	//! Called by the ClientContext when the current query ends
-	void QueryEnd(ClientContext &context) override {
+	void QueryEnd() override {
 		Reset();
 	}
 	void WriteProfilingInformation(std::ostream &ss) override;
@@ -285,4 +278,5 @@ private:
 	unordered_map<string, shared_ptr<HTTPFileState>> file_states DUCKDB_GUARDED_BY(file_states_mutex);
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

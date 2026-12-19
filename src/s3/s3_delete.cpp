@@ -1,18 +1,14 @@
+#include "compat/compat.hpp"
 #include "s3/s3fs.hpp"
 
 #include "s3/s3_request.hpp"
 #include "s3/s3_url.hpp"
 #include "s3/s3_xml_response.hpp"
 
-#include "duckdb/common/crypto/md5.hpp"
-#include "duckdb/common/string_util.hpp"
-#include "duckdb/common/types/blob.hpp"
-#include "duckdb/common/unordered_map.hpp"
-#include "duckdb/main/secret/secret_manager.hpp"
-
 #include <functional>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 static void CombineDeleteHash(hash_t &result, hash_t value) {
 	result ^= value + 0x9e3779b97f4a7c15ULL + (result << 6) + (result >> 2);
@@ -187,34 +183,27 @@ struct S3DeleteBatchEntry {
 	string secret_lookup_path;
 };
 
-static S3DeleteSecretIdentity GetDeleteSecretIdentity(const string &lookup_type, const SecretEntry &secret_entry,
+static S3DeleteSecretIdentity GetDeleteSecretIdentity(const string &lookup_type, const cxx::Secret &secret,
                                                       int64_t score) {
-	auto &secret = *secret_entry.secret;
-	return {lookup_type,
-	        static_cast<const string &>(secret.GetType()),
-	        static_cast<const string &>(secret.GetProvider()),
-	        static_cast<const string &>(secret.GetName()),
-	        secret_entry.storage_mode,
-	        static_cast<idx_t>(secret_entry.persist_type),
-	        secret.GetScope(),
-	        score};
+	return {lookup_type,          secret.GetType(),
+	        secret.GetProvider(), secret.GetName(),
+	        secret.GetStorage(),  static_cast<idx_t>(std::hash<string>()(secret.GetPersistType())),
+	        secret.GetScopes(),   score};
 }
 
 static vector<S3DeleteSecretIdentity> GetSelectedSecretIdentities(optional_ptr<FileOpener> opener, const string &path) {
 	vector<S3DeleteSecretIdentity> result;
-	auto secret_manager = FileOpener::TryGetSecretManager(opener);
-	auto transaction = FileOpener::TryGetCatalogTransaction(opener);
-	if (!secret_manager || !transaction) {
+	if (!opener) {
 		return result;
 	}
 
 	for (const auto type : S3SecretConfig::SecretTypes()) {
-		auto match = secret_manager->LookupSecret(*transaction, path, type);
-		if (!match.HasMatch()) {
+		auto match = opener->context.LookupSecret(path, type);
+		if (!match) {
 			result.push_back({type, {}});
 			continue;
 		}
-		result.push_back(GetDeleteSecretIdentity(type, *match.secret_entry, match.score));
+		result.push_back(GetDeleteSecretIdentity(type, *match, static_cast<int64_t>(SecretScopeScore(*match, path))));
 	}
 	return result;
 }
@@ -235,7 +224,7 @@ static bool HasRefreshableS3Secret(optional_ptr<FileOpener> opener, const string
 	FileOpenerInfo info = {path};
 	KeyValueSecretReader secret_reader(*opener, info, secret_types.data(), secret_types.size());
 	Value refresh_info;
-	return secret_reader.TryGetSecretKey("refresh_info", refresh_info);
+	return static_cast<bool>(secret_reader.TryGetSecretKey("refresh_info", refresh_info));
 }
 
 static S3DeleteBatchIdentity CreateDeleteBatchIdentity(S3DeleteBatchUrlInfo url_info,
@@ -260,8 +249,7 @@ static string GetS3DeleteContentMD5(const string &body) {
 	md5_context.Add(body);
 	data_t md5_hash[MD5Context::MD5_HASH_LENGTH_BINARY];
 	md5_context.Finish(md5_hash);
-	string_t md5_blob(const_char_ptr_cast(md5_hash), MD5Context::MD5_HASH_LENGTH_BINARY);
-	return Blob::ToBase64(md5_blob);
+	return Base64::Encode(md5_hash, MD5Context::MD5_HASH_LENGTH_BINARY);
 }
 
 S3RequestResult S3FileSystem::RunS3BulkDeleteRequest(HTTPRequestSession &session, const string &secret_lookup_url,
@@ -377,10 +365,11 @@ void S3FileSystem::RemoveFiles(const vector<string> &paths, optional_ptr<FileOpe
 void S3FileSystem::RemoveDirectory(const string &path, optional_ptr<FileOpener> opener) {
 	const auto options = S3AuthResolveOptions::ForOperation(opener);
 	vector<string> files_to_remove;
-	ListFilesExtended(
-	    path, [&](OpenFileInfo &file) { files_to_remove.push_back(JoinPath(path, file.path)); }, opener, options);
+	ListFiles(
+	    path, [&](OpenFileInfo &file, bool) { files_to_remove.push_back(JoinPath(path, file.path)); }, opener, options);
 
 	RemoveFiles(files_to_remove, opener, options);
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

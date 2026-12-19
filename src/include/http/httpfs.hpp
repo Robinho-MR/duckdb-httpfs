@@ -1,13 +1,8 @@
 #pragma once
 
-#include "duckdb/common/case_insensitive_map.hpp"
-#include "duckdb/common/file_system.hpp"
-#include "duckdb/common/optional.hpp"
+#include "compat/compat.hpp"
+
 #include "http/http_state.hpp"
-#include "duckdb/common/pair.hpp"
-#include "duckdb/common/unordered_map.hpp"
-#include "duckdb/common/exception/http_exception.hpp"
-#include "duckdb/main/client_data.hpp"
 #include "http/http_metadata_cache.hpp"
 #include "http/httpfs_client.hpp"
 #include "http/http_request_session.hpp"
@@ -15,6 +10,7 @@
 #include <functional>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 enum class HTTPReadConditionType : uint8_t { NONE, ETAG, GCS_GENERATION_MATCH };
 
@@ -222,7 +218,6 @@ protected:
 	//! FileSystem extension points used by HTTP handle setup.
 	unique_ptr<FileHandle> OpenFileExtended(const OpenFileInfo &file, FileOpenFlags flags,
 	                                        optional_ptr<FileOpener> opener) override;
-	bool SupportsOpenFileExtended() const override;
 	virtual unique_ptr<HTTPFileHandle> CreateHandle(const OpenFileInfo &file, FileOpenFlags flags,
 	                                                optional_ptr<FileOpener> opener);
 
@@ -276,4 +271,5 @@ private:
 	unique_ptr<HTTPMetadataCache> global_metadata_cache DUCKDB_GUARDED_BY(global_cache_lock);
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

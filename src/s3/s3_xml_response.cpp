@@ -1,13 +1,14 @@
+#include "compat/compat.hpp"
 #include "s3/s3_xml_response.hpp"
 
-#include "duckdb/common/pair.hpp"
-#include "utf8proc_wrapper.hpp"
+#include "compat/utf8.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <cstring>
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 namespace {
 
@@ -818,4 +819,5 @@ string S3XMLWriter::WriteCompleteMultipartUploadRequest(const vector<string> &et
 	return result;
 }
 
+} // namespace httpfs_stable
 } // namespace duckdb

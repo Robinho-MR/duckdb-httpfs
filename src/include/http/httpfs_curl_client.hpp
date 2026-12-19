@@ -1,5 +1,7 @@
 #pragma once
 
+#include "compat/compat.hpp"
+
 #include <cerrno>
 #include <curl/curl.h>
 #include <utility>
@@ -7,6 +9,7 @@
 #include "http/httpfs_client.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 class HTTPLogger;
 class FileOpener;
 struct FileOpenerInfo;
@@ -119,4 +122,5 @@ private:
 	curl_slist *headers = nullptr;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

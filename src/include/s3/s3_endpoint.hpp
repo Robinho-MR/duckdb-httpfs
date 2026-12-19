@@ -1,9 +1,9 @@
 #pragma once
 
-#include "duckdb/common/common.hpp"
-#include "duckdb/common/optional_idx.hpp"
+#include "compat/compat.hpp"
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 class S3AuthParams;
 struct S3AuthResolver;
@@ -49,4 +49,5 @@ private:
 	string base_path;
 };
 
+} // namespace httpfs_stable
 } // namespace duckdb

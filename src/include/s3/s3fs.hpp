@@ -1,14 +1,7 @@
 #pragma once
 
-#include "duckdb/common/chrono.hpp"
-#include "duckdb/common/file_opener.hpp"
-#include "duckdb/common/mutex.hpp"
-#include "duckdb/common/serializer/deserializer.hpp"
-#include "duckdb/main/config.hpp"
-#include "duckdb/main/secret/secret.hpp"
-#include "duckdb/main/secret/secret_manager.hpp"
-#include "duckdb/storage/buffer_manager.hpp"
-#include "duckdb/common/case_insensitive_map.hpp"
+#include "compat/compat.hpp"
+
 #include "http/httpfs.hpp"
 #include "s3/s3_request.hpp"
 #include "s3/s3_settings.hpp"
@@ -20,6 +13,7 @@
 #undef RemoveDirectory
 
 namespace duckdb {
+inline namespace httpfs_stable {
 
 class S3FileSystem;
 class S3UploadSession;
@@ -95,7 +89,7 @@ private:
 
 class S3FileSystem : public HTTPFileSystem {
 public:
-	explicit S3FileSystem(BufferManager &buffer_manager);
+	S3FileSystem() = default;
 
 public:
 	//! FileSystem overrides.
@@ -113,6 +107,10 @@ public:
 
 	//! S3 is object storage so directories effectively always exist
 	bool DirectoryExists(const string &directory, optional_ptr<FileOpener> opener = nullptr) override;
+	vector<OpenFileInfo> Glob(const string &path, FileOpener *opener) override;
+	unique_ptr<GlobIterator> GlobLazily(const string &path, FileOpener *opener) override;
+	bool ListFiles(const string &directory, const std::function<void(OpenFileInfo &info, bool is_dir)> &callback,
+	               optional_ptr<FileOpener> opener) override;
 
 	//! HTTP request overrides.
 	HTTPRequestResult HeadRequest(FileHandle &handle, const string &s3_url, HTTPHeaders header_map) override;
@@ -134,29 +132,20 @@ public:
 
 	//! Database services used by S3 requests and uploads.
 	EncryptionUtil &GetEncryptionUtil();
-	BufferManager &GetBufferManager();
 
 protected:
 	//! FileSystem extension points for S3 reads, open/list/glob.
 	void ValidateResponseVersion(HTTPFileHandle &handle, const HTTPRequestTarget &target,
 	                             const HTTPReadConfig &read_config, const HTTPResponse &response) override;
-	bool ListFilesExtended(const string &directory, const std::function<void(OpenFileInfo &info)> &callback,
-	                       optional_ptr<FileOpener> opener) override;
-	bool SupportsListFilesExtended() const override;
-	unique_ptr<MultiFileList> GlobFilesExtended(const string &path, const FileGlobInput &input,
-	                                            optional_ptr<FileOpener> opener) override;
-	bool SupportsGlobExtended() const override;
 	unique_ptr<HTTPFileHandle> CreateHandle(const OpenFileInfo &file, FileOpenFlags flags,
 	                                        optional_ptr<FileOpener> opener) override;
 
 private:
 	void RemoveFiles(const vector<string> &paths, optional_ptr<FileOpener> opener, const S3AuthResolveOptions &options);
-	bool ListFilesExtended(const string &directory, const std::function<void(OpenFileInfo &info)> &callback,
-	                       optional_ptr<FileOpener> opener, const S3AuthResolveOptions &options);
+	bool ListFiles(const string &directory, const std::function<void(OpenFileInfo &info, bool is_dir)> &callback,
+	               optional_ptr<FileOpener> opener, const S3AuthResolveOptions &options);
 	S3RequestResult RunS3BulkDeleteRequest(HTTPRequestSession &session, const string &secret_lookup_url,
 	                                       const string &body, idx_t key_count, string &result);
-
-	//! Database-owned buffer manager.
-	BufferManager &buffer_manager;
 };
+} // namespace httpfs_stable
 } // namespace duckdb
