@@ -5,6 +5,7 @@
 #include "crypto_provider.hpp"
 #include "http/http_settings.hpp"
 #include "http/httpfs_client.hpp"
+#include "http/httpfs_engine_client.hpp"
 #include "httpfs_vfs.hpp"
 #include "s3/s3_settings.hpp"
 
@@ -22,6 +23,10 @@ DUCKDB_CPP_EXTENSION_ENTRYPOINT(duckdb::cxx::Extension &extension, duckdb::cxx::
 
 	// the callbacks of a file system keep it alive for as long as the database
 	duckdb::RegisterFileSystems(extension);
+
+	// DuckDB's own HTTP requests, e.g. extension installs, go through curl like those of the file systems
+	extension.RegisterHttpClient(factory, duckdb::HTTPFSUtil::GetHTTPUtil(nullptr).GetName(),
+	                             duckdb::CreateHTTPFSEngineClient());
 
 	try {
 		auto log_type = duckdb::cxx::LogType::Create(factory);
